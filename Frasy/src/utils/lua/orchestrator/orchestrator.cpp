@@ -187,9 +187,7 @@ void Orchestrator::runSolution(const std::string&              operatorName,
 }
 
 const Models::Solution& Orchestrator::getSolution()
-{
-    return m_solution;
-}
+{ return m_solution; }
 
 bool Orchestrator::createOutputDirs()
 {
@@ -1016,22 +1014,16 @@ void Orchestrator::generate()
 
     m_running = std::async(std::launch::async, [this] {
         BR_BEGIN_GUARDED_SCOPE
-        {
-            runStageGenerate(true);
-        }
+        { runStageGenerate(true); }
         BR_END_GUARDED_SCOPE
     });
 }
 
 void Orchestrator::setTestEnable(const std::string& sequence, const std::string& test, bool enable)
-{
-    m_solution.SetTestEnable(sequence, test, enable);
-}
+{ m_solution.SetTestEnable(sequence, test, enable); }
 
 void Orchestrator::setSequenceEnable(const std::string& sequence, bool enable)
-{
-    m_solution.SetSequenceEnable(sequence, enable);
-}
+{ m_solution.SetSequenceEnable(sequence, enable); }
 
 bool Orchestrator::isRunning() const
 {
@@ -1040,29 +1032,19 @@ bool Orchestrator::isRunning() const
 }
 
 [[nodiscard]] UutState Orchestrator::getUutState(std::size_t uut) const
-{
-    return uut < m_uutStates.size() ? m_uutStates[uut] : UutState::Idle;
-}
+{ return uut < m_uutStates.size() ? m_uutStates[uut] : UutState::Idle; }
 
 void Orchestrator::setLoadUserFunctions(const std::function<void(sol::state_view)>& callback)
-{
-    m_loadUserFunctions = callback;
-}
+{ m_loadUserFunctions = callback; }
 
 void Orchestrator::setLoadUserBoards(const std::function<sol::table(sol::state_view)>& callback)
-{
-    m_loadUserBoards = callback;
-}
+{ m_loadUserBoards = callback; }
 
 void Orchestrator::setLoadUserValues(const std::function<sol::table(sol::state_view)>& callback)
-{
-    m_loadUserValues = callback;
-}
+{ m_loadUserValues = callback; }
 
 void Orchestrator::setPopupImport(std::function<void(sol::state_view, std::size_t, Stage)> callback)
-{
-    m_popupImport = std::move(callback);
-}
+{ m_popupImport = std::move(callback); }
 
 Report::Result Orchestrator::toProgressResult(std::string_view name, const sol::object& result)
 {
@@ -1075,9 +1057,7 @@ Report::Result Orchestrator::toProgressResult(std::string_view name, const sol::
 }
 
 void Orchestrator::setProgressCallback(ProgressCallback callback)
-{
-    m_progressCallback = std::move(callback);
-}
+{ m_progressCallback = std::move(callback); }
 #pragma endregion
 
 #pragma region Exclusive
