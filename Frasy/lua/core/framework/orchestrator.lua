@@ -196,9 +196,13 @@ function Orchestrator.RunSequence(sIndex, scope)
                     stop(err)
                 end
                 SetSequenceResult(scope.sequence, sequence, ScopeResult.Value.Skipped, err.what)
+                __progress.report("sequence_skipped", Context.info.uut, scope.sequence, "", "",
+                    ScopeResult.Value.Skipped)
             end
         else
             SetSequenceResult(scope.sequence, sequence, ScopeResult.Value.Disabled, "Disabled")
+            __progress.report("sequence_disabled", Context.info.uut, scope.sequence, "", "",
+                ScopeResult.Value.Disabled)
         end
     end
 
@@ -276,6 +280,8 @@ function Orchestrator.RunTest(scope)
         local verdict = Verdict[test.result.result]
         if test.result:IsSkipped() then
             Log.W(string.format("Test %s %s\r\nReason: %s", scope.test, verdict, test.result.reason))
+            local skipType = test.result.result == ScopeResult.Value.Disabled and "test_disabled" or "test_skipped"
+            __progress.report(skipType, Context.info.uut, scope.test, scope.sequence, "", test.result.result)
         elseif not test.result:HasPassed() then
             Log.E(string.format("Test %s %s\r\nReason: %s", scope.test, verdict, test.result.reason))
         else
