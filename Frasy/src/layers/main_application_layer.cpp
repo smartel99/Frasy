@@ -208,39 +208,25 @@ void MainApplicationLayer::onEvent(Brigerad::Event& e)
 }
 
 void MainApplicationLayer::makeLogWindowVisible()
-{
-    m_logWindow->SetVisibility(true);
-}
+{ m_logWindow->SetVisibility(true); }
 
 void MainApplicationLayer::makeDeviceViewerVisible()
-{
-    m_deviceViewer->setVisibility(true);
-}
+{ m_deviceViewer->setVisibility(true); }
 
 void MainApplicationLayer::makeCanOpenViewerVisible()
-{
-    m_canOpenViewer->setVisibility(true);
-}
+{ m_canOpenViewer->setVisibility(true); }
 
 void MainApplicationLayer::makeResultViewerVisible()
-{
-    m_resultViewer->setVisibility(true);
-}
+{ m_resultViewer->setVisibility(true); }
 
 void MainApplicationLayer::makeResultAnalyzerVisible()
-{
-    m_resultAnalyzer->setVisibility(true);
-}
+{ m_resultAnalyzer->setVisibility(true); }
 
 void MainApplicationLayer::makeTestViewerVisible()
-{
-    m_testViewer->SetVisibility(true);
-}
+{ m_testViewer->SetVisibility(true); }
 
 void MainApplicationLayer::makeImpedanceAnalyzerVisible()
-{
-    m_impedanceAnalyzer->setVisibility(true);
-}
+{ m_impedanceAnalyzer->setVisibility(true); }
 
 void MainApplicationLayer::renderAbout()
 {
@@ -584,13 +570,9 @@ void MainApplicationLayer::generate()
 }
 
 void MainApplicationLayer::setTestEnable(const std::string& sequence, const std::string& test, bool enable)
-{
-    m_orchestrator.setTestEnable(sequence, test, enable);
-}
+{ m_orchestrator.setTestEnable(sequence, test, enable); }
 
 void MainApplicationLayer::setSequenceEnable(const std::string& sequence, bool enable)
-{
-    m_orchestrator.setSequenceEnable(sequence, enable);
-}
+{ m_orchestrator.setSequenceEnable(sequence, enable); }
 
 }    // namespace Frasy
