@@ -287,17 +287,12 @@ m_orchestrator.setProgressCallback([](const std::string& type, std::size_t uut, 
 |---|---|---|---|---|
 | `sequence_start` | sequence | | | `Pass` |
 | `sequence_end` | sequence | | | its result: `Pass`, `Fail`, `Skipped`, `Disabled` or `Incomplete` |
-| `sequence_skipped` | sequence | | | `Skipped` |
-| `sequence_disabled` | sequence | | | `Disabled` |
 | `test_start` | test | sequence | | `Pass` |
 | `test_end` | test | sequence | | its result: `Pass`, `Fail`, `Skipped` or `Disabled` |
-| `test_skipped` | test | sequence | | `Skipped` |
-| `test_disabled` | test | sequence | | `Disabled` |
 | `expectation` | expectation | sequence | test | `Pass` or `Fail` |
 
-- A skipped or disabled sequence reports `sequence_start`, `sequence_skipped` / `sequence_disabled`, then its
-  `sequence_end`. Its tests report nothing.
-- A skipped or disabled test reports `test_start`, `test_skipped` / `test_disabled`, then its `test_end`.
+- A skipped or disabled sequence reports `sequence_start`, then its `sequence_end`. Its tests report nothing.
+- A skipped or disabled test reports `test_start`, then its `test_end`.
 - A scope that stops the run (`ErrorPolicy.stopAll`, a Lua error) still ends, with `Fail`.
 - A sequence holding a disabled test ends `Incomplete`, unless one of its tests failed.
 - Ignore types you don't know: more may be added.

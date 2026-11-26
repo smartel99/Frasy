@@ -109,7 +109,6 @@ TEST_F(ProgressEventsTest, TestSkippedByRequirement)
                 "test_start T1 pass",
                 "test_end T1 fail",
                 "test_start T2 pass",
-                "test_skipped T2 skipped",
                 "test_end T2 skipped",
                 "sequence_end Seq fail",
               }));
@@ -131,7 +130,6 @@ TEST_F(ProgressEventsTest, TestDisabled)
                 "test_start T1 pass",
                 "test_end T1 pass",
                 "test_start T2 pass",
-                "test_disabled T2 disabled",
                 "test_end T2 disabled",
                 // A disabled test makes its sequence incomplete, not failed.
                 "sequence_end Seq incomplete",
@@ -152,7 +150,6 @@ TEST_F(ProgressEventsTest, TestNamedLikeEnableListField)
               (Events {
                 "sequence_start Seq pass",
                 "test_start enabled pass",
-                "test_disabled enabled disabled",
                 "test_end enabled disabled",
                 "test_start tests pass",
                 "test_end tests pass",
@@ -173,7 +170,7 @@ TEST_F(ProgressEventsTest, SequenceSkippedByRequirement)
         end)
     )");
     EXPECT_EQ(run(), "");
-    // B reports its start, skipped and its end, but nothing about its tests: they take its result silently.
+    // B reports its start and its end, skipped, but nothing about its tests: they take its result silently.
     EXPECT_EQ(events(),
               (Events {
                 "sequence_start A pass",
@@ -181,7 +178,6 @@ TEST_F(ProgressEventsTest, SequenceSkippedByRequirement)
                 "test_end A1 fail",
                 "sequence_end A fail",
                 "sequence_start B pass",
-                "sequence_skipped B skipped",
                 "sequence_end B skipped",
               }));
 }
@@ -205,7 +201,6 @@ TEST_F(ProgressEventsTest, SequenceDisabled)
                 "test_end A1 pass",
                 "sequence_end A pass",
                 "sequence_start B pass",
-                "sequence_disabled B disabled",
                 "sequence_end B disabled",
               }));
 }
@@ -282,8 +277,7 @@ TEST_F(ProgressEventsSplitTest, SkippedReportedOnce)
     lua.script("SplitBody = function() Unmet() end");
     EXPECT_EQ(run(), "");
     ASSERT_GE(splitSections(), 2);
-    EXPECT_EQ(splitEvents(),
-              (Events {"sequence_start Split pass", "sequence_skipped Split skipped", "sequence_end Split skipped"}));
+    EXPECT_EQ(splitEvents(), (Events {"sequence_start Split pass", "sequence_end Split skipped"}));
 }
 
 TEST_F(ProgressEventsSplitTest, DisabledReportedOnce)
@@ -291,7 +285,6 @@ TEST_F(ProgressEventsSplitTest, DisabledReportedOnce)
     lua.script("SplitBody = function() end");
     EXPECT_EQ(run("Orchestrator.Disable('Split')"), "");
     ASSERT_GE(splitSections(), 2);
-    EXPECT_EQ(
-      splitEvents(),
-      (Events {"sequence_start Split pass", "sequence_disabled Split disabled", "sequence_end Split disabled"}));
+    EXPECT_EQ(splitEvents(), (Events {"sequence_start Split pass", "sequence_end Split disabled"}));
 }
+
