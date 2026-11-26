@@ -43,13 +43,14 @@ protected:
     }
 
     /**
-     * Generate, then execute every section as UUT 1.
+     * Generate, run `setup` (Lua, e.g. Orchestrator.Disable calls), then execute every section as UUT 1.
      * @return the error that stopped the run (re-raised by RunSequence), empty if none
      */
-    std::string run(const std::string& enableList = "{}")
+    std::string run(const std::string& setup = "")
     {
         lua.script("Orchestrator.Generate()");
-        lua.script("Context.orchestrator.enable_list = " + enableList);
+        lua.script("Context.orchestrator.enable_list = {}");
+        if (!setup.empty()) { lua.script(setup); }
         return lua
           .script(R"(
             Context.info.stage = Stage.execution
@@ -122,7 +123,8 @@ TEST_F(ProgressEventsTest, TestDisabled)
             Test("T2", function() Requires(Test("T1"):ToPass()) end)
         end)
     )");
-    EXPECT_EQ(run("{ Seq = { enabled = true, T1 = { enabled = true }, T2 = { enabled = false } } }"), "");
+    // T1 has no entry at all: enabled.
+    EXPECT_EQ(run("Orchestrator.Disable('Seq', 'T2')"), "");
     EXPECT_EQ(events(),
               (Events {
                 "sequence_start Seq true",
@@ -131,6 +133,28 @@ TEST_F(ProgressEventsTest, TestDisabled)
                 "test_start T2 true",
                 "test_disabled T2 true",
                 "test_end T2 true",
+                "sequence_end Seq false",
+              }));
+}
+
+// Tests named after enable_list's own fields: disabling one leaves the sequence and the other test alone.
+TEST_F(ProgressEventsTest, TestNamedLikeEnableListField)
+{
+    lua.script(R"(
+        Sequence("Seq", function()
+            Test("enabled", function() end)
+            Test("tests", function() Requires(Test("enabled"):ToBeBefore()) end)
+        end)
+    )");
+    EXPECT_EQ(run("Orchestrator.Disable('Seq', 'enabled')"), "");
+    EXPECT_EQ(events(),
+              (Events {
+                "sequence_start Seq true",
+                "test_start enabled true",
+                "test_disabled enabled true",
+                "test_end enabled true",
+                "test_start tests true",
+                "test_end tests true",
                 "sequence_end Seq false",
               }));
 }
@@ -171,7 +195,7 @@ TEST_F(ProgressEventsTest, SequenceDisabled)
             Test("B1", function() end)
         end)
     )");
-    EXPECT_EQ(run("{ B = { enabled = false } }"), "");
+    EXPECT_EQ(run("Orchestrator.Disable('B')"), "");
     EXPECT_EQ(events(),
               (Events {
                 "sequence_start A true",
@@ -260,7 +284,7 @@ TEST_F(ProgressEventsSplitTest, SkippedReportedOnce)
 TEST_F(ProgressEventsSplitTest, DisabledReportedOnce)
 {
     lua.script("SplitBody = function() end");
-    EXPECT_EQ(run("{ Split = { enabled = false } }"), "");
+    EXPECT_EQ(run("Orchestrator.Disable('Split')"), "");
     ASSERT_GE(splitSections(), 2);
     EXPECT_EQ(splitEvents(), (Events {"sequence_start Split true", "sequence_disabled Split true"}));
 }

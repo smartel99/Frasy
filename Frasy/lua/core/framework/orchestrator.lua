@@ -61,6 +61,8 @@ local function KeepTraceback(err)
     return tostring(err) .. "\r\n" .. traceback
 end
 
+--- enable_list: { [sequence] = { enabled = boolean, tests = { [test] = { enabled = boolean } } } }
+--- A missing sequence or test entry is enabled.
 local function IsScopeEnabled(scope)
     if not Orchestrator.HasScope(scope) then
         error(NotFound())
@@ -69,15 +71,22 @@ local function IsScopeEnabled(scope)
     if sequence == nil then
         return true
     end
-    if scope.test == nil then
-        return sequence.enabled == true
-    else
-        if sequence.enabled == false then
-            return false
-        end
-        local test = Context.orchestrator.enable_list[scope.sequence][scope.test]
-        return test.enabled == true
+    if sequence.enabled == false or scope.test == nil then
+        return sequence.enabled ~= false
     end
+    local test = sequence.tests and sequence.tests[scope.test]
+    return test == nil or test.enabled ~= false
+end
+
+--- Entry of a sequence in enable_list, created enabled if missing.
+local function EnableListEntry(sequence)
+    local entry = Context.orchestrator.enable_list[sequence]
+    if entry == nil then
+        entry = { enabled = true, tests = {} }
+        Context.orchestrator.enable_list[sequence] = entry
+    end
+    entry.tests = entry.tests or {}
+    return entry
 end
 
 --- Copy of a scope or expectation result holding only the fields of @p format.
@@ -764,34 +773,24 @@ function Orchestrator.HasBeenSkipped(scope)
     return s.result:IsSkipped()
 end
 
-function Orchestrator.Enable(sequence, test)
+--- Set the enable flag of a sequence (`test` nil) or of a test. A sequence keeps its tests' flags.
+local function SetScopeEnabled(sequence, test, enabled)
     local scope = Scope:New(sequence, test)
     if not Orchestrator.HasScope(scope) then
         error(BadScope("S: %s, T: %s", tostring(sequence), tostring(test)))
     end
-    local s = Context.orchestrator.enable_list[sequence]
-    if s == nil then
-        s = { enabled = true }
+    local entry = EnableListEntry(sequence)
+    if test == nil then
+        entry.enabled = enabled
+    else
+        entry.tests[test] = { enabled = enabled }
     end
-    if test ~= nil then
-        s[test] = true
-    end
-    Context.orchestrator.enable_list[sequence] = s
+end
+
+function Orchestrator.Enable(sequence, test)
+    SetScopeEnabled(sequence, test, true)
 end
 
 function Orchestrator.Disable(sequence, test)
-    local scope = Scope:New(sequence, test)
-    if not Orchestrator.HasScope(scope) then
-        error(BadScope("S: %s, T: %s", tostring(sequence), tostring(test)))
-    end
-    local s = Context.orchestrator.enable_list[sequence]
-    if s == nil then
-        s = { enabled = true }
-    end
-    if test == nil then
-        s = { enabled = false }
-    else
-        s[test] = false
-    end
-    Context.orchestrator.enable_list[sequence] = s
+    SetScopeEnabled(sequence, test, false)
 end

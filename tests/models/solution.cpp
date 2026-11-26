@@ -504,3 +504,47 @@ TEST(SolutionStates, FinishRunAbortsOnlyRunning)
     EXPECT_EQ(solution.sequences.at("B").state[2], skipped);
     EXPECT_EQ(solution.sequences.at("C").state[1], idle);
 }
+
+// =============================================================================
+// DisabledScopes
+// =============================================================================
+
+using Frasy::Models::DisabledScope;
+
+TEST(SolutionDisabledScopes, EmptyWhenAllEnabled)
+{
+    EXPECT_TRUE(FromJson(s_splitGeneration).DisabledScopes().empty());
+    EXPECT_TRUE(Solution {}.DisabledScopes().empty());
+}
+
+TEST(SolutionDisabledScopes, ListsOnlyWhatIsDisabledInOrder)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    solution.SetTestEnable("A", "a3", false);
+    solution.SetTestEnable("A", "a1", false);
+    solution.SetSequenceEnable("C", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {
+                {.sequence = "A", .enabled = true, .disabledTests = {"a1", "a3"}},
+                {.sequence = "C", .enabled = false, .disabledTests = {}},
+              }));
+}
+
+TEST(SolutionDisabledScopes, DisabledSequenceKeepsItsTestFlags)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    solution.SetTestEnable("B", "b2", false);
+    solution.SetSequenceEnable("B", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {{.sequence = "B", .enabled = false, .disabledTests = {"b2"}}}));
+}
+
+TEST(SolutionDisabledScopes, ReEnabledIsGone)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    solution.SetTestEnable("A", "a1", false);
+    solution.SetSequenceEnable("C", false);
+    solution.SetTestEnable("A", "a1", true);
+    solution.SetSequenceEnable("C", true);
+    EXPECT_TRUE(solution.DisabledScopes().empty());
+}

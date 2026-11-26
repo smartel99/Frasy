@@ -111,14 +111,35 @@ Sequence("Other", function()
 end)
 )";
 
-// Runs: skipped and disabled scopes. "Setup" runs first and disables in Lua with enable_list directly
-// (Orchestrator.Disable(seq, test) writes a shape IsScopeEnabled can't read until Phase 6a).
+// Runs: gated by the C++ enable flags. D1 and M2 fail, and leave a marker when they run.
+constexpr auto s_productFlags = R"(
+Sequence("Keep", function()
+    Test("K1", function() end)
+end)
+Sequence("Drop", function()
+    Test("D1", function()
+        if Context.info.stage ~= Stage.execution then return end
+        mark("ran_d1")
+        Expect(false, "Falsehood"):ToBeTrue()
+    end)
+end)
+Sequence("Mix", function()
+    Test("M1", function() end)
+    Test("M2", function()
+        if Context.info.stage ~= Stage.execution then return end
+        mark("ran_m2")
+        Expect(false, "Falsehood"):ToBeTrue()
+    end)
+end)
+)";
+
+// Runs: skipped and disabled scopes, disabled in Lua with Orchestrator.Disable(): "Setup" (first) disables "Off",
+// "Partial" disables its own P2.
 constexpr auto s_productSkips = R"(
 Sequence("Setup", function()
     Requires(Sequence():ToBeFirst())
     if Context.info.stage == Stage.execution then
-        Context.orchestrator.enable_list.Off = { enabled = false }
-        Context.orchestrator.enable_list.Partial = { enabled = true, P1 = { enabled = true }, P2 = { enabled = false } }
+        Orchestrator.Disable("Off")
     end
     Test("S1", function() end)
 end)
@@ -139,6 +160,8 @@ end)
 Sequence("Partial", function()
     Test("P1", function() end)
     Test("P2", function() end)
+    -- Test-level: only once the sequence's tests are registered, i.e. from its own body after Test().
+    if Context.info.stage == Stage.execution then Orchestrator.Disable("Partial", "P2") end
 end)
 )";
 
@@ -160,6 +183,7 @@ const std::vector<std::pair<std::string, const char*>> s_products = {
   {"split", s_productSplit},
   {"crash", s_productCrash},
   {"skips", s_productSkips},
+  {"flags", s_productFlags},
 };
 }    // namespace
 
@@ -836,4 +860,61 @@ TEST_F(OrchestratorSolutionTest, RunReportsSkipsAndDisables)
     EXPECT_TRUE(has("sequence_disabled", "Off"));
     EXPECT_TRUE(has("test_skipped", "T2"));
     EXPECT_TRUE(has("test_disabled", "P2"));
+}
+
+// =============================================================================
+// Enable flags (C++) gate the run
+// =============================================================================
+
+TEST_F(OrchestratorSolutionTest, RunHonoursEnableFlags)
+{
+    ASSERT_TRUE(load("flags"));
+    generateAndWait();
+    ASSERT_TRUE(m_orchestrator.setSequenceEnable("Drop", false));
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Mix", "M2", false));
+    ASSERT_TRUE(runAndWait());
+
+    using enum ExecutionState;
+    const Solution solution = m_orchestrator.getSolution();
+    for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
+        SCOPED_TRACE(std::format("UUT {}", uut));
+        EXPECT_EQ(stateOf(solution, uut, "Keep"), passed);
+        EXPECT_EQ(stateOf(solution, uut, "Drop"), disabled);
+        EXPECT_EQ(stateOf(solution, uut, "Drop", "D1"), disabled);
+        EXPECT_EQ(stateOf(solution, uut, "Mix", "M1"), passed);
+        EXPECT_EQ(stateOf(solution, uut, "Mix", "M2"), disabled);
+        EXPECT_EQ(stateOf(solution, uut, "Mix"), failed);    // A disabled test never passes.
+    }
+    // Lua really didn't run them: they would have left a marker.
+    EXPECT_FALSE(std::filesystem::exists(m_root / "ran_d1"));
+    EXPECT_FALSE(std::filesystem::exists(m_root / "ran_m2"));
+
+    // Enabled again: they run (and fail) on the next run.
+    ASSERT_TRUE(m_orchestrator.setSequenceEnable("Drop", true));
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Mix", "M2", true));
+    ASSERT_TRUE(runAndWait());
+    const Solution again = m_orchestrator.getSolution();
+    EXPECT_EQ(stateOf(again, 1, "Drop", "D1"), failed);
+    EXPECT_EQ(stateOf(again, 1, "Mix", "M2"), failed);
+    EXPECT_TRUE(std::filesystem::exists(m_root / "ran_d1"));
+    EXPECT_TRUE(std::filesystem::exists(m_root / "ran_m2"));
+}
+
+TEST_F(OrchestratorSolutionTest, EnableSettersRefusedDuringRun)
+{
+    ASSERT_TRUE(load("live"));
+    run();
+    // Both UUTs inside L2: no progress event left to bump the revision.
+    for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
+        ASSERT_TRUE(waitStarted(std::format("started_{}", uut)));
+    }
+    const auto revision = m_orchestrator.getSolutionRevision();
+    EXPECT_FALSE(m_orchestrator.setSequenceEnable("Live", false));
+    EXPECT_FALSE(m_orchestrator.setTestEnable("Live", "L2", false));
+    EXPECT_EQ(m_orchestrator.getSolutionRevision(), revision);
+
+    setMarker("release");
+    ASSERT_TRUE(waitRun());
+    EXPECT_TRUE(m_orchestrator.getSolution().sequences.at("Live").enabled);
+    EXPECT_TRUE(m_orchestrator.setSequenceEnable("Live", false));
 }

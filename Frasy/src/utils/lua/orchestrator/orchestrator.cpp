@@ -567,6 +567,7 @@ void Orchestrator::runTests(const std::vector<std::string>& serials, const bool 
         {
             std::lock_guard lock(self->m_solutionMutex);
             self->m_solution.FinishRun();
+            self->m_runActive = false;
             ++self->m_solutionRevision;
         }
     } finishRunStates {this};
@@ -610,7 +611,24 @@ void Orchestrator::resetRunStates()
     for (const auto uut : m_map.uuts) {
         if (m_uutStates[uut] == UutState::Disabled) { m_solution.DisableUut(uut); }
     }
+    // Read by the UUT threads, which start after this.
+    m_runDisabledScopes = m_solution.DisabledScopes();
+    m_runActive         = true;
     ++m_solutionRevision;
+}
+
+void Orchestrator::pushEnableList(sol::state_view lua) const
+{
+    // After loadTests(), which resets it. Only what's disabled: a missing entry is enabled.
+    sol::table list = lua.create_table();
+    for (const auto& scope : m_runDisabledScopes) {
+        sol::table tests = lua.create_table();
+        for (const auto& test : scope.disabledTests) {
+            tests[test] = lua.create_table_with("enabled", false);
+        }
+        list[scope.sequence] = lua.create_table_with("enabled", scope.enabled, "tests", tests);
+    }
+    lua["Context"]["orchestrator"]["enable_list"] = list;
 }
 
 bool Orchestrator::runStageGenerate(bool regenerate)
@@ -698,6 +716,7 @@ bool Orchestrator::runStageVerify(sol::state_view team)
                     if (!initLua(sol::state_view(lua), uut, Stage::validation)) { return; }
                     loadEnvironment(sol::state_view(lua), m_environment);
                     loadTests(sol::state_view(lua), m_testsDir);
+                    pushEnableList(sol::state_view(lua));
                     if (hasTeam) {
                         std::lock_guard lock {mutex};
                         size_t          leader   = team["Context"]["team"]["players"][uut]["leader"];
@@ -813,6 +832,7 @@ void Orchestrator::runStageExecute(sol::state_view team, const std::vector<std::
                         // LoadIb(lua);
                         loadEnvironment(lua, m_environment);
                         loadTests(lua, m_testsDir);
+                        pushEnableList(lua);
                         if (hasTeam) {
                             std::lock_guard lock {mutex};
                             size_t          leader   = team["Context"]["team"]["players"][uut]["leader"];
@@ -1047,8 +1067,10 @@ bool Orchestrator::generate()
 
 bool Orchestrator::setTestEnable(const std::string& sequence, const std::string& test, bool enable)
 {
+    if (isRunning()) { return false; }
     std::lock_guard lock(m_solutionMutex);
-    const auto      it = m_solution.sequences.find(sequence);
+    if (m_runActive) { return false; }    // The run already took its snapshot.
+    const auto it = m_solution.sequences.find(sequence);
     if (it == m_solution.sequences.end() || !it->second.tests.contains(test)) { return false; }
     m_solution.SetTestEnable(sequence, test, enable);
     ++m_solutionRevision;
@@ -1057,7 +1079,9 @@ bool Orchestrator::setTestEnable(const std::string& sequence, const std::string&
 
 bool Orchestrator::setSequenceEnable(const std::string& sequence, bool enable)
 {
+    if (isRunning()) { return false; }
     std::lock_guard lock(m_solutionMutex);
+    if (m_runActive) { return false; }
     if (!m_solution.sequences.contains(sequence)) { return false; }
     m_solution.SetSequenceEnable(sequence, enable);
     ++m_solutionRevision;

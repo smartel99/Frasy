@@ -196,4 +196,18 @@ void Solution::SetSequenceEnable(const std::string& sequence, bool enabled)
 
 void Solution::SetTestEnable(const std::string& sequence, const std::string& test, bool enabled)
 { sequences.at(sequence).tests.at(test).enabled = enabled; }
+
+std::vector<DisabledScope> Solution::DisabledScopes() const
+{
+    std::vector<DisabledScope> result;
+    for (const auto& sName : sequenceOrder) {
+        const auto&   sequence = sequences.at(sName);
+        DisabledScope scope {.sequence = sName, .enabled = sequence.enabled};
+        for (const auto& tName : sequence.testOrder) {
+            if (!sequence.tests.at(tName).enabled) { scope.disabledTests.push_back(tName); }
+        }
+        if (!scope.enabled || !scope.disabledTests.empty()) { result.push_back(std::move(scope)); }
+    }
+    return result;
+}
 }    // namespace Frasy::Models

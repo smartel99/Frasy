@@ -26,6 +26,15 @@
 #include <vector>
 
 namespace Frasy::Models {
+/// A sequence that is disabled, or has disabled tests.
+struct DisabledScope {
+    std::string              sequence;
+    bool                     enabled = true;    //!< The sequence itself.
+    std::vector<std::string> disabledTests;     //!< In execution order.
+
+    bool operator==(const DisabledScope&) const = default;
+};
+
 struct Solution {
     using subsequence = std::pair<std::string, std::vector<std::vector<std::string>>>;
     using section     = std::vector<std::vector<subsequence>>;
@@ -84,6 +93,9 @@ struct Solution {
 
     void SetSequenceEnable(const std::string& sequence, bool enabled);
     void SetTestEnable(const std::string& sequence, const std::string& test, bool enabled);
+
+    /// What isn't enabled, in execution order. Empty when everything is enabled.
+    [[nodiscard]] std::vector<DisabledScope> DisabledScopes() const;
 };
 }    // namespace Frasy::Models
 

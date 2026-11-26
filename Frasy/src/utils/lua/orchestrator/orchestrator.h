@@ -137,7 +137,8 @@ public:
      * @param sequence name of the sequence that hold the test
      * @param test name of the test
      * @param enable state of the test
-     * @return false if the test is unknown (e.g. name from a copy taken before a regeneration), nothing changed
+     * @return false if a run is in progress (it uses the flags of its start), or the test is unknown (e.g. name
+     *         from a copy taken before a regeneration); nothing changed
      */
     bool setTestEnable(const std::string& sequence, const std::string& test, bool enable);
 
@@ -146,7 +147,7 @@ public:
      * Use getSolution() to know a sequence state
      * @param sequence name of the sequence
      * @param enable state of the sequence
-     * @return false if the sequence is unknown, nothing changed
+     * @return false if a run is in progress or the sequence is unknown, nothing changed
      */
     bool setSequenceEnable(const std::string& sequence, bool enable);
 
@@ -251,6 +252,8 @@ private:
 
     /// Start of a run: states back to idle (or disabled), disabled UUTs disabled everywhere.
     void resetRunStates();
+    /// Write the run's disabled scopes into a validation or execution state's enable_list.
+    void pushEnableList(sol::state_view lua) const;
     bool runStageGenerate(bool regenerate = false);
     bool runStageVerify(sol::state_view team);
     void runStageExecute(sol::state_view team, const std::vector<std::string>& serials);
@@ -302,6 +305,10 @@ private:
     std::atomic<std::uint64_t> m_solutionRevision = 0;
     std::atomic<std::uint64_t> m_loadId           = 0;
     std::atomic<std::uint64_t> m_generatedLoadId  = 0;
+    //! Disabled scopes at the start of the current run, pushed to each Lua state. Written by the run thread before the
+    //! UUT threads start, read-only afterwards.
+    std::vector<Models::DisabledScope> m_runDisabledScopes;
+    bool m_runActive = false;    //!< Guarded by m_solutionMutex. From the snapshot to the end of the run.
     // Last members: destroyed first, so they wait for their thread while everything it uses still exists.
     std::future<void> m_running;
     std::future<void> m_generating;

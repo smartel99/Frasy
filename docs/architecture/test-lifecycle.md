@@ -287,21 +287,35 @@ The orchestrator updates these states live during a run, from the events Lua rep
 
 ### Enabling/Disabling at Runtime
 
-Enable flags are set on the orchestrator's solution:
+Enable flags are set on the orchestrator's solution, between runs:
 
 ```cpp
-m_orchestrator.setSequenceEnable("Power On", false);
+m_orchestrator.setSequenceEnable("Power On", false);                   // false if running or unknown
 m_orchestrator.setTestEnable("Power On", "Check Voltage", false);
 ```
 
-!!! warning "Not wired yet"
-    These flags are not yet passed to Lua, so they don't affect execution. Passing them to Lua and a dedicated
-    Test Selection window, kept away from regular operators, are planned in
-    [the Test Viewer plan](../planification/test-viewer.md).
+- At the start of a run, right after its generation, the orchestrator takes a snapshot of what is disabled and
+  writes it into `Context.orchestrator.enable_list` of every validation and execution Lua state (after the tests
+  are loaded, which resets it). The run uses that snapshot; the setters return `false` until it ends.
+- Only disabled entries are written: with nothing disabled, Lua sees an empty list, as before.
+- Disabled scopes are shown `disabled` from the start of the run, and Lua skips them with reason "Disabled".
 
-In Lua, a sequence disabled with `Orchestrator.Disable(sequence)` is skipped with reason "Disabled"
-(test-level disabling is broken until that same plan's Phase 6a). Its result is `disabled`, and the sequence
-holding a disabled test is `incomplete` (see [Scope Results](#scope-results)).
+In Lua, `Orchestrator.Enable(sequence[, test])` / `Orchestrator.Disable(sequence[, test])` change the same list
+during a run:
+
+```lua
+-- enable_list = { [sequence] = { enabled = boolean, tests = { [test] = { enabled = boolean } } } }
+Orchestrator.Disable("Power On")                       -- keeps the flags of its tests
+Orchestrator.Disable("Power On", "Check Voltage")
+```
+
+- A missing sequence or test entry is enabled.
+- Products go through `Enable` / `Disable`: the shape of `enable_list` is internal and may change.
+- A test-level call needs the test to be registered: tests are registered when their sequence's body runs, so
+  call it from that body (after its `Test()` calls) or later. Otherwise it raises `BadScope`.
+
+A disabled scope's result is `disabled`, and the sequence holding a disabled test is `incomplete`
+(see [Scope Results](#scope-results)).
 
 ---
 
