@@ -457,11 +457,11 @@ TEST(SolutionApplyProgress, IgnoresExpectationsAndUnknownTypes)
 
 TEST(SolutionApplyProgress, LuaDisabledTestSequence)
 {
-    // What Lua reports for a disabled test: start, disabled, then end with pass = true.
+    // What the binding forwards for a disabled test: start (pass), then disabled and end, both not a pass.
     Solution solution = Running();
     EXPECT_TRUE(solution.ApplyProgress("test_start", 1, "a2", "A", true));
-    EXPECT_TRUE(solution.ApplyProgress("test_disabled", 1, "a2", "A", true));
-    EXPECT_FALSE(solution.ApplyProgress("test_end", 1, "a2", "A", true));
+    EXPECT_TRUE(solution.ApplyProgress("test_disabled", 1, "a2", "A", false));
+    EXPECT_FALSE(solution.ApplyProgress("test_end", 1, "a2", "A", false));
     EXPECT_EQ(solution.sequences.at("A").tests.at("a2").state[1], disabled);
 }
 

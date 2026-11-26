@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace {
-/// "type name pass", e.g. "test_end T1 true".
+/// "type name result", e.g. "test_end T1 pass".
 using Events = std::vector<std::string>;
 }    // namespace
 
@@ -33,9 +33,9 @@ protected:
             end
             __events = {}
             __progress = {
-                report = function(type, uut, name, parentA, parentB, pass)
+                report = function(type, uut, name, parentA, parentB, result)
                     if type ~= "expectation" then
-                        table.insert(__events, string.format("%s %s %s", type, name, tostring(pass)))
+                        table.insert(__events, string.format("%s %s %s", type, name, tostring(result)))
                     end
                 end
             }
@@ -82,12 +82,12 @@ TEST_F(ProgressEventsTest, PassAndFail)
     EXPECT_EQ(run(), "");
     EXPECT_EQ(events(),
               (Events {
-                "sequence_start Seq true",
-                "test_start T1 true",
-                "test_end T1 true",
-                "test_start T2 true",
-                "test_end T2 false",
-                "sequence_end Seq false",
+                "sequence_start Seq pass",
+                "test_start T1 pass",
+                "test_end T1 pass",
+                "test_start T2 pass",
+                "test_end T2 fail",
+                "sequence_end Seq fail",
               }));
 }
 
@@ -105,13 +105,13 @@ TEST_F(ProgressEventsTest, TestSkippedByRequirement)
     EXPECT_EQ(run(), "");
     EXPECT_EQ(events(),
               (Events {
-                "sequence_start Seq true",
-                "test_start T1 true",
-                "test_end T1 false",
-                "test_start T2 true",
-                "test_skipped T2 true",
-                "test_end T2 true",
-                "sequence_end Seq false",
+                "sequence_start Seq pass",
+                "test_start T1 pass",
+                "test_end T1 fail",
+                "test_start T2 pass",
+                "test_skipped T2 skipped",
+                "test_end T2 skipped",
+                "sequence_end Seq fail",
               }));
 }
 
@@ -127,13 +127,14 @@ TEST_F(ProgressEventsTest, TestDisabled)
     EXPECT_EQ(run("Orchestrator.Disable('Seq', 'T2')"), "");
     EXPECT_EQ(events(),
               (Events {
-                "sequence_start Seq true",
-                "test_start T1 true",
-                "test_end T1 true",
-                "test_start T2 true",
-                "test_disabled T2 true",
-                "test_end T2 true",
-                "sequence_end Seq false",
+                "sequence_start Seq pass",
+                "test_start T1 pass",
+                "test_end T1 pass",
+                "test_start T2 pass",
+                "test_disabled T2 disabled",
+                "test_end T2 disabled",
+                // A disabled test makes its sequence incomplete, not failed.
+                "sequence_end Seq incomplete",
               }));
 }
 
@@ -149,13 +150,13 @@ TEST_F(ProgressEventsTest, TestNamedLikeEnableListField)
     EXPECT_EQ(run("Orchestrator.Disable('Seq', 'enabled')"), "");
     EXPECT_EQ(events(),
               (Events {
-                "sequence_start Seq true",
-                "test_start enabled true",
-                "test_disabled enabled true",
-                "test_end enabled true",
-                "test_start tests true",
-                "test_end tests true",
-                "sequence_end Seq false",
+                "sequence_start Seq pass",
+                "test_start enabled pass",
+                "test_disabled enabled disabled",
+                "test_end enabled disabled",
+                "test_start tests pass",
+                "test_end tests pass",
+                "sequence_end Seq incomplete",
               }));
 }
 
@@ -172,15 +173,16 @@ TEST_F(ProgressEventsTest, SequenceSkippedByRequirement)
         end)
     )");
     EXPECT_EQ(run(), "");
-    // B reports its start, then skipped, and never an end nor anything about its tests.
+    // B reports its start, skipped and its end, but nothing about its tests: they take its result silently.
     EXPECT_EQ(events(),
               (Events {
-                "sequence_start A true",
-                "test_start A1 true",
-                "test_end A1 false",
-                "sequence_end A false",
-                "sequence_start B true",
-                "sequence_skipped B true",
+                "sequence_start A pass",
+                "test_start A1 pass",
+                "test_end A1 fail",
+                "sequence_end A fail",
+                "sequence_start B pass",
+                "sequence_skipped B skipped",
+                "sequence_end B skipped",
               }));
 }
 
@@ -198,18 +200,19 @@ TEST_F(ProgressEventsTest, SequenceDisabled)
     EXPECT_EQ(run("Orchestrator.Disable('B')"), "");
     EXPECT_EQ(events(),
               (Events {
-                "sequence_start A true",
-                "test_start A1 true",
-                "test_end A1 true",
-                "sequence_end A true",
-                "sequence_start B true",
-                "sequence_disabled B true",
+                "sequence_start A pass",
+                "test_start A1 pass",
+                "test_end A1 pass",
+                "sequence_end A pass",
+                "sequence_start B pass",
+                "sequence_disabled B disabled",
+                "sequence_end B disabled",
               }));
 }
 
-TEST_F(ProgressEventsTest, AbortReportsNoEnd)
+TEST_F(ProgressEventsTest, AbortReportsFailEnds)
 {
-    // Dropped from Phase 4 on purpose: no test_end before a re-raised error, the C++ side turns it into error.
+    // The test and its sequence still end, as failed, before the error stops the run.
     lua.script(R"(
         Sequence("Seq", function()
             Test("T1", function() Expect(false, "Abort", { policy = ErrorPolicy.stopAll }):ToBeTrue() end)
@@ -218,7 +221,8 @@ TEST_F(ProgressEventsTest, AbortReportsNoEnd)
     // Aborted by the expectation itself, not by a missing mock.
     const auto error = run();
     EXPECT_TRUE(error.starts_with("UnmetExpectation")) << error;
-    EXPECT_EQ(events(), (Events {"sequence_start Seq true", "test_start T1 true"}));
+    EXPECT_EQ(events(),
+              (Events {"sequence_start Seq pass", "test_start T1 pass", "test_end T1 fail", "sequence_end Seq fail"}));
 }
 
 // =============================================================================
@@ -278,7 +282,8 @@ TEST_F(ProgressEventsSplitTest, SkippedReportedOnce)
     lua.script("SplitBody = function() Unmet() end");
     EXPECT_EQ(run(), "");
     ASSERT_GE(splitSections(), 2);
-    EXPECT_EQ(splitEvents(), (Events {"sequence_start Split true", "sequence_skipped Split true"}));
+    EXPECT_EQ(splitEvents(),
+              (Events {"sequence_start Split pass", "sequence_skipped Split skipped", "sequence_end Split skipped"}));
 }
 
 TEST_F(ProgressEventsSplitTest, DisabledReportedOnce)
@@ -286,5 +291,7 @@ TEST_F(ProgressEventsSplitTest, DisabledReportedOnce)
     lua.script("SplitBody = function() end");
     EXPECT_EQ(run("Orchestrator.Disable('Split')"), "");
     ASSERT_GE(splitSections(), 2);
-    EXPECT_EQ(splitEvents(), (Events {"sequence_start Split true", "sequence_disabled Split true"}));
+    EXPECT_EQ(
+      splitEvents(),
+      (Events {"sequence_start Split pass", "sequence_disabled Split disabled", "sequence_end Split disabled"}));
 }

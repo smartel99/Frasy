@@ -21,6 +21,7 @@
 #include <format>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -29,6 +30,7 @@
 using Frasy::Lua::Orchestrator;
 using Frasy::Models::ExecutionState;
 using Frasy::Models::Solution;
+using Frasy::Report::Result;
 using Names = std::vector<std::string>;
 using namespace std::chrono_literals;
 
@@ -70,7 +72,7 @@ Sequence("Bad", function()
 end)
 )";
 
-// Runs: X2 aborts the UUT (stopAll) when the "abort_now" marker exists, so no end event is reported.
+// Runs: X2 aborts the UUT (stopAll) when the "abort_now" marker exists. X2 and its sequence still end, failed.
 constexpr auto s_productAbort = R"(
 Sequence("Abort", function()
     Test("X1", function() end)
@@ -195,7 +197,7 @@ protected:
         std::size_t uut;
         std::string name;
         std::string parent;
-        bool        pass;
+        Result      result;
     };
 
     std::filesystem::path    m_root;
@@ -318,6 +320,33 @@ if exists("broken") then error("Broken on purpose") end
     {
         const auto& sq = solution.sequences.at(sequence);
         return test.empty() ? sq.state.at(uut) : sq.tests.at(test).state.at(uut);
+    }
+
+    /// Record the progress callback's events in m_events. Captures fixture members only: they outlive a run.
+    void recordEvents()
+    {
+        m_orchestrator.setProgressCallback([this](const std::string& type,
+                                                  std::size_t        uut,
+                                                  const std::string& name,
+                                                  const std::string& parentA,
+                                                  const std::string&,
+                                                  Result result) {
+            std::lock_guard lock(m_eventsMutex);
+            m_events.push_back({type, uut, name, parentA, result});
+        });
+    }
+
+    /// Result of the `sequence_end` of @p sequence on @p uut, if any. A sequence ends once per run: more is a failure.
+    [[nodiscard]] std::optional<Result> sequenceEnd(std::size_t uut, const std::string& sequence)
+    {
+        std::lock_guard       lock(m_eventsMutex);
+        std::optional<Result> end;
+        for (const auto& e : m_events) {
+            if (e.type != "sequence_end" || e.uut != uut || e.name != sequence) { continue; }
+            if (end) { ADD_FAILURE() << sequence << " ended more than once on UUT " << uut; }
+            end = e.result;
+        }
+        return end;
     }
 
     bool waitGeneration()
@@ -663,7 +692,7 @@ TEST_F(OrchestratorSolutionTest, RunShowsLiveStates)
     }
 }
 
-TEST_F(OrchestratorSolutionTest, RunAbortEndsAsError)
+TEST_F(OrchestratorSolutionTest, RunAbortEndsAsFailed)
 {
     ASSERT_TRUE(load("abort"));
     setMarker("abort_now");
@@ -672,10 +701,12 @@ TEST_F(OrchestratorSolutionTest, RunAbortEndsAsError)
     const Solution solution = m_orchestrator.getSolution();
     for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
         SCOPED_TRACE(std::format("UUT {}", uut));
-        EXPECT_EQ(stateOf(solution, uut, "Abort"), ExecutionState::error);
+        // The aborting test and its sequence end failed: nothing is left running, so nothing is an error.
+        EXPECT_EQ(stateOf(solution, uut, "Abort"), ExecutionState::failed);
         EXPECT_EQ(stateOf(solution, uut, "Abort", "X1"), ExecutionState::passed);
-        EXPECT_EQ(stateOf(solution, uut, "Abort", "X2"), ExecutionState::error);
-        EXPECT_EQ(stateOf(solution, uut, "Abort", "X3"), ExecutionState::idle);    // Never reached.
+        EXPECT_EQ(stateOf(solution, uut, "Abort", "X2"), ExecutionState::failed);
+        // Never reached: idle here, although the report counts it as failed.
+        EXPECT_EQ(stateOf(solution, uut, "Abort", "X3"), ExecutionState::idle);
     }
 }
 
@@ -709,31 +740,22 @@ TEST_F(OrchestratorSolutionTest, RunDisabledUut)
 
 TEST_F(OrchestratorSolutionTest, RunStillForwardsProgressCallback)
 {
-    // Captures fixture members only: they outlive a run still going after a failed ASSERT.
-    m_orchestrator.setProgressCallback([this](const std::string& type,
-                                              std::size_t        uut,
-                                              const std::string& name,
-                                              const std::string& parentA,
-                                              const std::string&,
-                                              bool pass) {
-        std::lock_guard lock(m_eventsMutex);
-        m_events.push_back({type, uut, name, parentA, pass});
-    });
-
+    recordEvents();
     ASSERT_TRUE(load("run"));
     ASSERT_TRUE(runAndWait());
     m_orchestrator.setProgressCallback({});
 
     std::lock_guard lock(m_eventsMutex);
-    const auto      has = [&](const std::string& type, std::size_t uut, const std::string& name, bool pass) {
-        return std::ranges::any_of(
-          m_events, [&](const Event& e) { return e.type == type && e.uut == uut && e.name == name && e.pass == pass; });
+    const auto      has = [&](const std::string& type, std::size_t uut, const std::string& name, Result result) {
+        return std::ranges::any_of(m_events, [&](const Event& e) {
+            return e.type == type && e.uut == uut && e.name == name && e.result == result;
+        });
     };
     for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
-        EXPECT_TRUE(has("sequence_start", uut, "Good", true)) << uut;
-        EXPECT_TRUE(has("test_end", uut, "B1", false)) << uut;
-        EXPECT_TRUE(has("sequence_end", uut, "Bad", false)) << uut;
-        EXPECT_TRUE(has("expectation", uut, "Falsehood", false)) << uut;
+        EXPECT_TRUE(has("sequence_start", uut, "Good", Result::Pass)) << uut;
+        EXPECT_TRUE(has("test_end", uut, "B1", Result::Fail)) << uut;
+        EXPECT_TRUE(has("sequence_end", uut, "Bad", Result::Fail)) << uut;
+        EXPECT_TRUE(has("expectation", uut, "Falsehood", Result::Fail)) << uut;
     }
     // States are tracked as well.
     EXPECT_EQ(stateOf(m_orchestrator.getSolution(), 1, "Bad"), ExecutionState::failed);
@@ -780,7 +802,7 @@ TEST_F(OrchestratorSolutionTest, RunSplitSequenceStaysRunningBetweenSections)
     }
 }
 
-TEST_F(OrchestratorSolutionTest, RunSequenceStringErrorIsError)
+TEST_F(OrchestratorSolutionTest, RunSequenceStringErrorFails)
 {
     ASSERT_TRUE(load("crash"));
     ASSERT_TRUE(runAndWait());
@@ -788,8 +810,9 @@ TEST_F(OrchestratorSolutionTest, RunSequenceStringErrorIsError)
     const Solution solution = m_orchestrator.getSolution();
     for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
         SCOPED_TRACE(std::format("UUT {}", uut));
-        EXPECT_EQ(stateOf(solution, uut, "Crash"), ExecutionState::error);
-        EXPECT_EQ(stateOf(solution, uut, "Crash", "K1"), ExecutionState::idle);    // Never reached.
+        EXPECT_EQ(stateOf(solution, uut, "Crash"), ExecutionState::failed);
+        // Never ran: idle here, although the report fails it with its sequence.
+        EXPECT_EQ(stateOf(solution, uut, "Crash", "K1"), ExecutionState::idle);
     }
 }
 
@@ -818,15 +841,7 @@ TEST_F(OrchestratorSolutionTest, GenerateOnLoadKeepsRunResults)
 
 TEST_F(OrchestratorSolutionTest, RunReportsSkipsAndDisables)
 {
-    m_orchestrator.setProgressCallback([this](const std::string& type,
-                                              std::size_t        uut,
-                                              const std::string& name,
-                                              const std::string& parentA,
-                                              const std::string&,
-                                              bool pass) {
-        std::lock_guard lock(m_eventsMutex);
-        m_events.push_back({type, uut, name, parentA, pass});
-    });
+    recordEvents();
     ASSERT_TRUE(load("skips"));
     ASSERT_TRUE(runAndWait());
     m_orchestrator.setProgressCallback({});
@@ -837,19 +852,24 @@ TEST_F(OrchestratorSolutionTest, RunReportsSkipsAndDisables)
         SCOPED_TRACE(std::format("UUT {}", uut));
         EXPECT_EQ(stateOf(solution, uut, "Setup"), passed);
         EXPECT_EQ(stateOf(solution, uut, "Gate"), failed);
-        // Skipped by an unmet sequence requirement: no end reported, and not an error.
+        // Skipped by an unmet sequence requirement, with its tests: not an error.
         EXPECT_EQ(stateOf(solution, uut, "Gated"), skipped);
         EXPECT_EQ(stateOf(solution, uut, "Gated", "D1"), skipped);
-        // Skipped by an unmet test requirement: not shown as passed.
+        EXPECT_EQ(sequenceEnd(uut, "Gated"), Result::Skipped);
+        // Skipped by an unmet test requirement: not shown as passed. The failed T1 fails the sequence.
         EXPECT_EQ(stateOf(solution, uut, "Inner", "T1"), failed);
         EXPECT_EQ(stateOf(solution, uut, "Inner", "T2"), skipped);
         EXPECT_EQ(stateOf(solution, uut, "Inner"), failed);
+        EXPECT_EQ(sequenceEnd(uut, "Inner"), Result::Fail);
         // Disabled in Lua.
         EXPECT_EQ(stateOf(solution, uut, "Off"), disabled);
         EXPECT_EQ(stateOf(solution, uut, "Off", "O1"), disabled);
+        EXPECT_EQ(sequenceEnd(uut, "Off"), Result::Disabled);
         EXPECT_EQ(stateOf(solution, uut, "Partial", "P1"), passed);
         EXPECT_EQ(stateOf(solution, uut, "Partial", "P2"), disabled);
-        EXPECT_EQ(stateOf(solution, uut, "Partial"), failed);    // A disabled test never passes.
+        // A disabled test makes its sequence incomplete.
+        EXPECT_EQ(sequenceEnd(uut, "Partial"), Result::Incomplete);
+        EXPECT_EQ(stateOf(solution, uut, "Partial"), failed);    // 4b: incomplete.
     }
 
     // The new types reach the user callback too.
@@ -869,6 +889,7 @@ TEST_F(OrchestratorSolutionTest, RunReportsSkipsAndDisables)
 
 TEST_F(OrchestratorSolutionTest, RunHonoursEnableFlags)
 {
+    recordEvents();
     ASSERT_TRUE(load("flags"));
     generateAndWait();
     ASSERT_TRUE(m_orchestrator.setSequenceEnable("Drop", false));
@@ -884,7 +905,8 @@ TEST_F(OrchestratorSolutionTest, RunHonoursEnableFlags)
         EXPECT_EQ(stateOf(solution, uut, "Drop", "D1"), disabled);
         EXPECT_EQ(stateOf(solution, uut, "Mix", "M1"), passed);
         EXPECT_EQ(stateOf(solution, uut, "Mix", "M2"), disabled);
-        EXPECT_EQ(stateOf(solution, uut, "Mix"), failed);    // A disabled test never passes.
+        EXPECT_EQ(sequenceEnd(uut, "Mix"), Result::Incomplete);
+        EXPECT_EQ(stateOf(solution, uut, "Mix"), failed);    // 4b: incomplete.
     }
     // Lua really didn't run them: they would have left a marker.
     EXPECT_FALSE(std::filesystem::exists(m_root / "ran_d1"));
@@ -932,12 +954,18 @@ protected:
         std::array<ExecutionState, 3> states;    // UUT 1, 2, 3.
     };
 
+    struct ExpectedEnd {
+        std::string           sequence;
+        std::array<Result, 3> results;    // UUT 1, 2, 3.
+    };
+
     void SetUp() override
     {
         OrchestratorSolutionTest::SetUp();
         if (IsSkipped()) { return; }
         std::filesystem::copy(FRASY_DEMO_TEST_VIEWER_DIR, m_root / "test_viewer");
         m_serials = {"S1", "S1", "S2", "S3"};    // 3 UUTs, index 0 a copy of UUT 1.
+        recordEvents();
         // No pause between tests.
         m_orchestrator.setLoadUserValues([](sol::state_view lua) { return lua.create_table_with("pace", 0); });
     }
@@ -966,6 +994,16 @@ protected:
             }
         }
     }
+
+    /// Results sent with each sequence's last `sequence_end`.
+    void expectSequenceEnds(const std::vector<ExpectedEnd>& expected)
+    {
+        for (const auto& [sequence, results] : expected) {
+            for (std::size_t uut = 1; uut <= 3; ++uut) {
+                EXPECT_EQ(sequenceEnd(uut, sequence), results[uut - 1]) << sequence << ", UUT " << uut;
+            }
+        }
+    }
 };
 
 TEST_F(DemoTestViewerTest, EveryStateOnItsUut)
@@ -989,16 +1027,24 @@ TEST_F(DemoTestViewerTest, EveryStateOnItsUut)
       {"Calibration", "", {passed, skipped, passed}},
       {"Calibration", "Offset", {passed, skipped, passed}},
       {"Calibration", "Gain", {passed, skipped, passed}},
-      // Last. UUT 2: handshake fails, transfer skipped. UUT 3: aborts at the link check, report never reached.
-      {"Communication", "", {passed, failed, error}},
+      // Last. UUT 2: handshake fails, transfer skipped. UUT 3: aborts at the link check, which still ends failed,
+      // and never reaches the report.
+      {"Communication", "", {passed, failed, failed}},
       {"Communication", "Handshake", {passed, failed, passed}},
       {"Communication", "Transfer", {passed, skipped, passed}},
-      {"Communication", "Link", {passed, passed, error}},
+      {"Communication", "Link", {passed, passed, failed}},
       {"Communication", "Report", {passed, passed, idle}},
-      // Extended disabled from Lua: the sequence can't pass.
-      {"Optional", "", {failed, failed, failed}},
+      // Extended disabled from Lua: the sequence is incomplete.
+      {"Optional", "", {failed, failed, failed}},    // 4b: incomplete.
       {"Optional", "Basic", {passed, passed, passed}},
       {"Optional", "Extended", {disabled, disabled, disabled}},
+    });
+    using enum Result;
+    expectSequenceEnds({
+      {"Measurements", {Pass, Fail, Pass}},
+      {"Calibration", {Pass, Skipped, Pass}},
+      {"Communication", {Pass, Fail, Fail}},
+      {"Optional", {Incomplete, Incomplete, Incomplete}},
     });
 }
 
@@ -1013,17 +1059,22 @@ TEST_F(DemoTestViewerTest, TogglesFromCpp)
     using enum ExecutionState;
     expectStates({
       {"Power", "", {passed, passed, passed}},
-      // A disabled test never passes: the sequence fails on every UUT.
-      {"Measurements", "", {failed, failed, failed}},
+      // A disabled test makes its sequence incomplete, unless a failure wins (UUT 2).
+      {"Measurements", "", {failed, failed, failed}},    // 4b: incomplete on UUT 1 and 3.
       {"Measurements", "Temperature", {disabled, disabled, disabled}},
       {"Measurements", "Frequency", {passed, failed, passed}},
       {"Calibration", "", {disabled, disabled, disabled}},
       {"Calibration", "Offset", {disabled, disabled, disabled}},
       {"Calibration", "Gain", {disabled, disabled, disabled}},
       // The rest behaves as without toggles.
-      {"Communication", "", {passed, failed, error}},
+      {"Communication", "", {passed, failed, failed}},
       {"Communication", "Handshake", {passed, failed, passed}},
       {"Communication", "Report", {passed, passed, idle}},
       {"Optional", "Extended", {disabled, disabled, disabled}},
+    });
+    using enum Result;
+    expectSequenceEnds({
+      {"Measurements", {Incomplete, Fail, Incomplete}},
+      {"Calibration", {Disabled, Disabled, Disabled}},
     });
 }
