@@ -14,6 +14,7 @@
 #include <utils/lua/orchestrator/orchestrator.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -917,4 +918,112 @@ TEST_F(OrchestratorSolutionTest, EnableSettersRefusedDuringRun)
     ASSERT_TRUE(waitRun());
     EXPECT_TRUE(m_orchestrator.getSolution().sequences.at("Live").enabled);
     EXPECT_TRUE(m_orchestrator.setSequenceEnable("Live", false));
+}
+
+// =============================================================================
+// Demo product: demo_mode/src/lua/user/test_viewer
+// =============================================================================
+
+class DemoTestViewerTest : public OrchestratorSolutionTest {
+protected:
+    struct Expected {
+        std::string                   sequence;
+        std::string                   test;      // Empty: the sequence itself.
+        std::array<ExecutionState, 3> states;    // UUT 1, 2, 3.
+    };
+
+    void SetUp() override
+    {
+        OrchestratorSolutionTest::SetUp();
+        if (IsSkipped()) { return; }
+        std::filesystem::copy(FRASY_DEMO_TEST_VIEWER_DIR, m_root / "test_viewer");
+        m_serials = {"S1", "S1", "S2", "S3"};    // 3 UUTs, index 0 a copy of UUT 1.
+        // No pause between tests.
+        m_orchestrator.setLoadUserValues([](sol::state_view lua) { return lua.create_table_with("pace", 0); });
+    }
+
+    void TearDown() override
+    {
+        OrchestratorSolutionTest::TearDown();
+        std::error_code ec;
+        std::filesystem::remove_all("logs/test_viewer", ec);
+    }
+
+    /// As the demo does: the tests folder is the product folder itself.
+    bool loadDemo()
+    {
+        const auto dir = m_root / "test_viewer";
+        return m_orchestrator.loadUserFiles((dir / "environment").generic_string(), dir.generic_string());
+    }
+
+    void expectStates(const std::vector<Expected>& expected)
+    {
+        const Solution solution = m_orchestrator.getSolution();
+        for (const auto& [sequence, test, states] : expected) {
+            for (std::size_t uut = 1; uut <= 3; ++uut) {
+                EXPECT_EQ(stateOf(solution, uut, sequence, test), states[uut - 1])
+                  << sequence << (test.empty() ? "" : "/" + test) << ", UUT " << uut;
+            }
+        }
+    }
+};
+
+TEST_F(DemoTestViewerTest, EveryStateOnItsUut)
+{
+    ASSERT_TRUE(loadDemo());
+    ASSERT_EQ(m_orchestrator.getMap().uuts.size(), 3u);
+    ASSERT_TRUE(runAndWait());
+
+    using enum ExecutionState;
+    expectStates({
+      {"Power", "", {passed, passed, passed}},
+      {"Power", "Supply", {passed, passed, passed}},
+      {"Power", "Current", {passed, passed, passed}},
+      {"Power", "Reset", {passed, passed, passed}},
+      // Fails on UUT 2.
+      {"Measurements", "", {passed, failed, passed}},
+      {"Measurements", "Voltage", {passed, passed, passed}},
+      {"Measurements", "Frequency", {passed, failed, passed}},
+      {"Measurements", "Temperature", {passed, passed, passed}},
+      // Skipped on UUT 2, with its tests.
+      {"Calibration", "", {passed, skipped, passed}},
+      {"Calibration", "Offset", {passed, skipped, passed}},
+      {"Calibration", "Gain", {passed, skipped, passed}},
+      // Last. UUT 2: handshake fails, transfer skipped. UUT 3: aborts at the link check, report never reached.
+      {"Communication", "", {passed, failed, error}},
+      {"Communication", "Handshake", {passed, failed, passed}},
+      {"Communication", "Transfer", {passed, skipped, passed}},
+      {"Communication", "Link", {passed, passed, error}},
+      {"Communication", "Report", {passed, passed, idle}},
+      // Extended disabled from Lua: the sequence can't pass.
+      {"Optional", "", {failed, failed, failed}},
+      {"Optional", "Basic", {passed, passed, passed}},
+      {"Optional", "Extended", {disabled, disabled, disabled}},
+    });
+}
+
+TEST_F(DemoTestViewerTest, TogglesFromCpp)
+{
+    ASSERT_TRUE(loadDemo());
+    generateAndWait();
+    ASSERT_TRUE(m_orchestrator.setSequenceEnable("Calibration", false));
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Measurements", "Temperature", false));
+    ASSERT_TRUE(runAndWait());
+
+    using enum ExecutionState;
+    expectStates({
+      {"Power", "", {passed, passed, passed}},
+      // A disabled test never passes: the sequence fails on every UUT.
+      {"Measurements", "", {failed, failed, failed}},
+      {"Measurements", "Temperature", {disabled, disabled, disabled}},
+      {"Measurements", "Frequency", {passed, failed, passed}},
+      {"Calibration", "", {disabled, disabled, disabled}},
+      {"Calibration", "Offset", {disabled, disabled, disabled}},
+      {"Calibration", "Gain", {disabled, disabled, disabled}},
+      // The rest behaves as without toggles.
+      {"Communication", "", {passed, failed, error}},
+      {"Communication", "Handshake", {passed, failed, passed}},
+      {"Communication", "Report", {passed, passed, idle}},
+      {"Optional", "Extended", {disabled, disabled, disabled}},
+    });
 }

@@ -317,6 +317,10 @@ Orchestrator.Disable("Power On", "Check Voltage")
 A disabled scope's result is `disabled`, and the sequence holding a disabled test is `incomplete`
 (see [Scope Results](#scope-results)).
 
+The `test_viewer` demo product (`demo_mode/src/lua/user/test_viewer/`) reaches every execution state on its
+3 UUTs, disables a test from Lua, and is meant to be toggled from the Test Viewer (++f6++) between runs. Each
+test pauses `Context.values.gui.pace` milliseconds (400 by default) so progress can be followed.
+
 ---
 
 ## Results and Reporting
