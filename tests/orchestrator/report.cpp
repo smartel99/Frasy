@@ -56,9 +56,7 @@ TEST_F(ReportTest, OneFailure_Fails)
 TEST_F(ReportTest, DisabledTest_Incomplete)
 {
     lua.script("Define({ { name = 'A', tests = { { name = 'T1' }, { name = 'T2' } } } })");
-    lua.script(
-      "Context.orchestrator.enable_list = { A = { enabled = true, T1 = { enabled = false }, "
-      "T2 = { enabled = true } } }");
+    lua.script("Orchestrator.Disable('A', 'T1')");
     ASSERT_TRUE(runSection()) << lastError;
     compile();
     EXPECT_EQ(info(), "incomplete");
@@ -68,7 +66,7 @@ TEST_F(ReportTest, DisabledTest_Incomplete)
 TEST_F(ReportTest, DisabledSequence_Incomplete)
 {
     lua.script("Define({ { name = 'A', tests = { { name = 'T1' } } }, { name = 'B', tests = { { name = 'T1' } } } })");
-    lua.script("Context.orchestrator.enable_list = { B = { enabled = false } }");
+    lua.script("Orchestrator.Disable('B')");
     ASSERT_TRUE(runSection()) << lastError;
     compile();
     EXPECT_EQ(info(), "incomplete");
@@ -80,7 +78,7 @@ TEST_F(ReportTest, DisabledSequenceAndFailure_Incomplete)
     lua.script(
       "Define({ { name = 'A', tests = { { name = 'T1', func = Fail } } }, "
       "{ name = 'B', tests = { { name = 'T1' } } } })");
-    lua.script("Context.orchestrator.enable_list = { B = { enabled = false } }");
+    lua.script("Orchestrator.Disable('B')");
     ASSERT_TRUE(runSection()) << lastError;
     compile();
     // Anything disabled makes the board a debug run, even with a failure.
@@ -93,9 +91,7 @@ TEST_F(ReportTest, IncompleteSequenceAndFailure_Incomplete)
     lua.script(
       "Define({ { name = 'A', tests = { { name = 'T1' }, { name = 'T2' } } }, "
       "{ name = 'B', tests = { { name = 'T1', func = Fail } } } })");
-    lua.script(
-      "Context.orchestrator.enable_list = { A = { enabled = true, T1 = { enabled = false }, "
-      "T2 = { enabled = true } } }");
+    lua.script("Orchestrator.Disable('A', 'T1')");
     ASSERT_TRUE(runSection()) << lastError;
     compile();
     EXPECT_EQ(lua.script("return saved.sequences.A.result").get<std::string>(), "incomplete");
@@ -107,9 +103,7 @@ TEST_F(ReportTest, IncompleteSequenceAndFailure_Incomplete)
 TEST_F(ReportTest, DisabledTestAndFailureInSameSequence_SequenceFailsBoardIncomplete)
 {
     lua.script("Define({ { name = 'A', tests = { { name = 'T1' }, { name = 'T2', func = Fail } } } })");
-    lua.script(
-      "Context.orchestrator.enable_list = { A = { enabled = true, T1 = { enabled = false }, "
-      "T2 = { enabled = true } } }");
+    lua.script("Orchestrator.Disable('A', 'T1')");
     ASSERT_TRUE(runSection()) << lastError;
     compile();
     // The sequence keeps showing its failure; the board is still a debug run.
@@ -198,7 +192,7 @@ TEST_F(ReportTest, DisabledSequence_ReportsListedTests)
     lua.script("Define({ { name = 'A', tests = { { name = 'T1' } } }, { name = 'B', tests = { { name = 'T1' } } } })");
     // A disabled sequence never runs its body, so its tests are never declared.
     lua.script("Context.orchestrator.sequences.B.tests = {}");
-    lua.script("Context.orchestrator.enable_list = { B = { enabled = false } }");
+    lua.script("Orchestrator.Disable('B')");
     ASSERT_TRUE(runSection()) << lastError;
     compile();
     EXPECT_EQ(lua.script("return saved.sequences.B.tests.T1.result").get<std::string>(), "disabled");
@@ -229,7 +223,7 @@ TEST_F(ReportTest, DisabledSequence_SolutionFromJson)
         local Json = require('lua/core/vendor/json')
         Context.orchestrator.solution = Json.decode(Json.encode(Context.orchestrator.solution))
         Context.orchestrator.sequences.B.tests = {}
-        Context.orchestrator.enable_list = { B = { enabled = false } }
+        Orchestrator.Disable('B')
     )");
     ASSERT_TRUE(runSection()) << lastError;
     compile();
@@ -247,7 +241,7 @@ TEST_F(ReportTest, ListedTest_ValuesAndRequirementsWork)
         end, tests = { { name = 'T1' } } },
     }))");
     lua.script("Context.orchestrator.sequences.A.tests = {}");
-    lua.script("Context.orchestrator.enable_list = { A = { enabled = false } }");
+    lua.script("Orchestrator.Disable('A')");
     // A's listed test exists: B finds no value in it, and is skipped by its unmet requirement, as the execution
     // `ToPass()` requirement does.
     ASSERT_TRUE(runSection()) << lastError;
@@ -299,9 +293,7 @@ TEST_F(ReportTest, SkippedSequence_DeclaredTestsKept)
 TEST_F(ReportTest, ScopeResultsAreReported)
 {
     lua.script("Define({ { name = 'A', tests = { { name = 'T1' }, { name = 'T2' } } } })");
-    lua.script(
-      "Context.orchestrator.enable_list = { A = { enabled = true, T1 = { enabled = false }, "
-      "T2 = { enabled = true } } }");
+    lua.script("Orchestrator.Disable('A', 'T1')");
     ASSERT_TRUE(runSection()) << lastError;
     compile();
     EXPECT_EQ(lua.script("return saved.sequences.A.result").get<std::string>(), "incomplete");
@@ -367,9 +359,7 @@ TEST_F(ReportTest, ErrorInLaterSectionWithDisabledTest_Incomplete)
     lua.script(
       "Define({ { name = 'S', tests = { { name = 'T1' }, { name = 'T2', section = 2, "
       "func = function() error('boom') end } } } })");
-    lua.script(
-      "Context.orchestrator.enable_list = { S = { enabled = true, T1 = { enabled = false }, "
-      "T2 = { enabled = true } } }");
+    lua.script("Orchestrator.Disable('S', 'T1')");
     ASSERT_TRUE(runSection(1)) << lastError;
     EXPECT_FALSE(runSection(2));
     compile();
@@ -426,9 +416,7 @@ TEST_F(ReportV1Test, ExplicitV1_SameAsDefault)
 TEST_F(ReportV1Test, Incomplete_InfoPassFalse)
 {
     lua.script("Define({ { name = 'A', tests = { { name = 'T1' }, { name = 'T2' } } } })");
-    lua.script(
-      "Context.orchestrator.enable_list = { A = { enabled = true, T1 = { enabled = false }, "
-      "T2 = { enabled = true } } }");
+    lua.script("Orchestrator.Disable('A', 'T1')");
     ASSERT_TRUE(runSection()) << lastError;
     compile();
     EXPECT_FALSE(savedPass());
@@ -487,7 +475,7 @@ TEST_F(ReportV1Test, ListedTests_Counted)
 {
     lua.script("Define({ { name = 'A', tests = { { name = 'T1' } } }, { name = 'B', tests = { { name = 'T1' } } } })");
     lua.script("Context.orchestrator.sequences.B.tests = {}");
-    lua.script("Context.orchestrator.enable_list = { B = { enabled = false } }");
+    lua.script("Orchestrator.Disable('B')");
     ASSERT_TRUE(runSection()) << lastError;
     compile();
     const auto report =

@@ -160,10 +160,7 @@ TEST_F(ProgressTest, TestEnd_CarriesEveryResult)
         { name = 'Bad', func = Fail },
         { name = 'Ok' },
     } } }))");
-    lua.script(
-      "Context.orchestrator.enable_list = { S = { enabled = true, Off = { enabled = false }, Skip = { enabled = true "
-      "}, "
-      "Bad = { enabled = true }, Ok = { enabled = true } } }");
+    lua.script("Orchestrator.Disable('S', 'Off')");
     ASSERT_TRUE(runSection()) << lastError;
     EXPECT_TRUE(hasEvent("test_end:Off:disabled"));
     EXPECT_TRUE(hasEvent("test_end:Skip:skipped"));
@@ -185,9 +182,7 @@ TEST_F(ProgressTest, StartEvents_Pass)
 TEST_F(ProgressTest, SequenceEnd_Incomplete)
 {
     lua.script("Define({ { name = 'S', tests = { { name = 'T1' }, { name = 'T2' } } } })");
-    lua.script(
-      "Context.orchestrator.enable_list = { S = { enabled = true, T1 = { enabled = false }, "
-      "T2 = { enabled = true } } }");
+    lua.script("Orchestrator.Disable('S', 'T1')");
     ASSERT_TRUE(runSection()) << lastError;
     EXPECT_TRUE(hasEvent("sequence_end:S:incomplete"));
 }
@@ -195,7 +190,7 @@ TEST_F(ProgressTest, SequenceEnd_Incomplete)
 TEST_F(ProgressTest, DisabledSequence_SequenceEndDisabled)
 {
     lua.script("Define({ { name = 'S', tests = { { name = 'T' } } } })");
-    lua.script("Context.orchestrator.enable_list = { S = { enabled = false } }");
+    lua.script("Orchestrator.Disable('S')");
     ASSERT_TRUE(runSection()) << lastError;
     EXPECT_TRUE(hasEvent("sequence_start:S:pass"));
     EXPECT_TRUE(hasEvent("sequence_end:S:disabled"));
