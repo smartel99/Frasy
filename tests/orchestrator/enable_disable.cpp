@@ -40,22 +40,21 @@ TEST_F(OrchestratorTestFixture, Disable_Test)
 
 TEST_F(OrchestratorTestFixture, Enable_UnknownScopeThrows)
 {
-    sol::protected_function_result result = lua.safe_script(
-        "Orchestrator.Enable('NoSuch')", sol::script_pass_on_error);
+    sol::protected_function_result result = lua.safe_script("Orchestrator.Enable('NoSuch')", sol::script_pass_on_error);
     EXPECT_FALSE(result.valid());
 }
 
 TEST_F(OrchestratorTestFixture, Disable_UnknownScopeThrows)
 {
-    sol::protected_function_result result = lua.safe_script(
-        "Orchestrator.Disable('NoSuch')", sol::script_pass_on_error);
+    sol::protected_function_result result =
+      lua.safe_script("Orchestrator.Disable('NoSuch')", sol::script_pass_on_error);
     EXPECT_FALSE(result.valid());
 }
 
 TEST_F(OrchestratorTestFixture, Disable_UnknownTestThrows)
 {
     createSequence("Seq");
-    sol::protected_function_result result = lua.safe_script(
-        "Orchestrator.Disable('Seq', 'NoSuchTest')", sol::script_pass_on_error);
+    sol::protected_function_result result =
+      lua.safe_script("Orchestrator.Disable('Seq', 'NoSuchTest')", sol::script_pass_on_error);
     EXPECT_FALSE(result.valid());
 }
