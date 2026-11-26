@@ -114,6 +114,17 @@ Sequence("Other", function()
 end)
 )";
 
+// Runs: "Split" is split by Sync(). Its first-section test aborts UUT 1, which stops every UUT before the second
+// section: on UUT 2, "Split" is left running.
+constexpr auto s_productSplitAbort = R"(
+Sequence("Split", function()
+    Test("S1", function() Sync() end)
+    Test("S2", function()
+        if Context.info.uut == 1 then Expect(false, "Abort", { policy = ErrorPolicy.stopAll }):ToBeTrue() end
+    end)
+end)
+)";
+
 // Runs: gated by the C++ enable flags. D1 and M2 fail, and leave a marker when they run.
 constexpr auto s_productFlags = R"(
 Sequence("Keep", function()
@@ -187,6 +198,7 @@ const std::vector<std::pair<std::string, const char*>> s_products = {
   {"crash", s_productCrash},
   {"skips", s_productSkips},
   {"flags", s_productFlags},
+  {"split_abort", s_productSplitAbort},
 };
 }    // namespace
 
@@ -708,6 +720,24 @@ TEST_F(OrchestratorSolutionTest, RunAbortEndsAsFailed)
         // Never reached: idle here, although the report counts it as failed.
         EXPECT_EQ(stateOf(solution, uut, "Abort", "X3"), ExecutionState::idle);
     }
+}
+
+TEST_F(OrchestratorSolutionTest, RunAbortLeavesSplitSequenceAsError)
+{
+    ASSERT_TRUE(load("split_abort"));
+    ASSERT_TRUE(runAndWait());
+
+    using enum ExecutionState;
+    const Solution solution = m_orchestrator.getSolution();
+    ASSERT_EQ(solution.sections.size(), 2u);    // S2 in the first section, S1 in the second.
+    // UUT 1 aborted in S2: it ends failed, with its sequence.
+    EXPECT_EQ(stateOf(solution, 1, "Split", "S2"), failed);
+    EXPECT_EQ(stateOf(solution, 1, "Split"), failed);
+    EXPECT_EQ(stateOf(solution, 1, "Split", "S1"), idle);
+    // UUT 2 is stopped too, its sequence still running: aborted.
+    EXPECT_EQ(stateOf(solution, 2, "Split", "S2"), passed);
+    EXPECT_EQ(stateOf(solution, 2, "Split"), error);
+    EXPECT_EQ(stateOf(solution, 2, "Split", "S1"), idle);
 }
 
 TEST_F(OrchestratorSolutionTest, RunResetsPreviousStates)
