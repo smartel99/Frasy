@@ -236,18 +236,62 @@ After the rebase onto PR38, whose `test_end` / `sequence_end` carry a `Report::R
 
 ### Phase 6c — Scope dependencies
 
-Fixes review finding 1 (validation states get the enable list, so a disabled scope can break a dependent that
-reads it). Discussed, not yet detailed:
+Fixes review finding 1 (validation states get the selection, so a disabled scope can break a dependent that
+reads it). Disabling cascades only through values; any other requirement on a disabled scope is met or unmet so
+that its dependents still run.
 
-- A disabled scope counts as passed for `Requires(...):ToPass()`, so its dependents run. `ToFail` is then unmet
-  and `ToBeComplete` met. `HasPassed` / `HasBeenSkipped` keep the real result (as PR38 states); the disabled scope
-  stays disabled in logs and reports, and the board is `incomplete`.
-- `value` dependents (a `Value()` read of a disabled scope) are the only cascade: generation records
-  `{ reader, source, name }` edges, C++ computes the effective disabled set (transitive, not stored).
-- `Requires(...):ToRun()` marks a scope that can't be disabled (`Test()` / `Sequence()` for the current scope).
-  A target is locked while an enabled scope requires it to run; setters refuse it, Lua `Disable` raises.
-- Limit: only what runs at generation is seen. `GetValue` on a disabled source raises a clear error.
-- Check: `Team.Sync` treats anything but `pass` as a failure; disabled tests on team products.
+Edges recorded at generation (which runs every body once):
+
+- `run` (D → X): D called `Requires(X:ToBeEnabled())`. A self edge (D → D) makes D mandatory.
+- `value` (D → X): D read one of X's values with `X:Value(name)`.
+
+Ordering requirements, `ToPass`, `ToFail` and `ToBeComplete` need no edge: after 6c.1, disabling their target
+breaks nothing.
+
+**6c.1 — Requirements on a disabled scope (Lua)**
+
+- At execution, on a disabled target: `ToPass` and `ToBeComplete` are met, so dependents run; `ToFail` is unmet
+  (it's meant for extra diagnostics on a real failure). A scope skipped by its own requirement still counts as not
+  passed.
+- `HasPassed` / `HasFailed` keep the real result (as PR38 states); the disabled scope stays disabled in logs and
+  reports, and the board is `incomplete`.
+- `Team.Sync` sends a disabled result as neutral (pass status): a test Lua disables on some UUTs only doesn't fail
+  it on their teammates. Changes PR38's choice. The operator's selection is the same on every UUT.
+- PR38's `ExecutionTest.RequirementOnDisabledTest_SkipsDependent` changes on purpose.
+- Tests (every requirement kind on a disabled test and sequence, skipped vs disabled, team sync), `requirements.md`,
+  demo: a dependent of `Optional/Extended` that now runs.
+
+**6c.2 — Recording dependencies (Lua, then C++)**
+
+- Generation's `Value()` and `ToBeEnabled()` record `{ from, to, kind, name }`, deduplicated (generation retries a
+  test whose value isn't exported yet).
+- Exported to a separate `lua/dependencies.json`; the solution JSON is reloaded and walked by Lua, so it stays as is.
+- `Models::Solution` loads the edges, in `FromGeneration` and `ReplaceWith`.
+- Limit, documented: only calls that run at generation are seen.
+
+**6c.3 — Value cascade (C++)**
+
+- Effective disabled set: the operator's flags (a disabled sequence takes its tests) plus every scope that reads a
+  value of one in the set, transitively. Computed, not stored: enabling a source again brings its readers back.
+- Used by `DisabledScopes()` (so `pushSelection()` sends it, validation included), `ResetStates()` (readers gray
+  from the start of the run), and a query for 6b (e.g. `Solution::DisabledBy(scope)`, "reads Seq/T.x").
+- No runtime cascade in Lua: a `Value()` read of a disabled source (a scope Lua disabled, or a read generation
+  didn't see) raises a clear "undetected dependency on X" error instead of `NotFound`.
+- Integration run with verification on, which fixes finding 1.
+
+**6c.4 — `Requires(X:ToBeEnabled())`**
+
+- Lua: valid in all three stages; at execution, met when the target isn't disabled; no ordering at generation.
+- Must-run set in C++: self-edge scopes, targets of `run` edges from enabled scopes, all tests of a must-run
+  sequence, and the value sources of all of these, transitively.
+- `setSequenceEnable` / `setTestEnable` refuse to disable a must-run scope, and to enable a scope whose
+  `ToBeEnabled` target is disabled (they already return `bool`): the target is enabled first. A query gives the
+  reason for 6b ("required by Seq/T", "needs Seq/T enabled").
+- The must-run set is pushed with the selection; Lua `Orchestrator.Disable` on it raises.
+- Tests, `requirements.md`, demo: a mandatory test, and a test that requires another to be enabled.
+
+Public API: `ToBeEnabled()` is new; `ToPass` / `ToBeComplete` / `ToFail` change on a disabled target; `Team.Sync`
+changes for disabled; `Orchestrator.Disable` raises on must-run scopes; setters refuse them; new queries.
 
 ### Phase 6b — Test Selection window
 
@@ -292,7 +336,6 @@ preconditions). It is Debug only (other configurations verify the `lua/user` has
   Any of these is public API and is flagged before implementation.
 - Whether enable flags persist across runs (current plan) or reset after each run.
 - Bullet of an `incomplete` sequence (Phase 5).
-- 6c: `ToRun` vs `ToBeEnabled`; whether `Requires(Sequence():ToRun())` also locks the sequence's tests.
 
 ## Found along the way (separate follow-ups)
 
