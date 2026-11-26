@@ -335,18 +335,32 @@ TEST(SolutionStates, NormalTestLifecycle)
     EXPECT_FALSE(solution.SetTestState(1, "A", "a1", passed));    // Unchanged.
 }
 
-TEST(SolutionStates, EndNeverOverwritesSkipOrDisable)
+TEST(SolutionStates, StartNeverOverwritesSkipOrDisable)
 {
     for (const auto skip : {disabled, skipped}) {
         Solution solution = Running();
         ASSERT_TRUE(solution.SetTestState(1, "A", "a1", skip));
         ASSERT_TRUE(solution.SetSequenceState(1, "B", skip));
-        for (const auto next : {running, passed, failed, error}) {
-            EXPECT_FALSE(solution.SetTestState(1, "A", "a1", next)) << int(skip) << " -> " << int(next);
-            EXPECT_FALSE(solution.SetSequenceState(1, "B", next)) << int(skip) << " -> " << int(next);
-        }
+        EXPECT_FALSE(solution.SetTestState(1, "A", "a1", running)) << int(skip);
+        EXPECT_FALSE(solution.SetSequenceState(1, "B", running)) << int(skip);
         EXPECT_EQ(solution.sequences.at("A").tests.at("a1").state[1], skip);
         EXPECT_EQ(solution.sequences.at("B").state[1], skip);
+    }
+}
+
+// An end is what Lua decided: it always applies.
+TEST(SolutionStates, EndOverwritesSkipOrDisable)
+{
+    for (const auto skip : {disabled, skipped}) {
+        for (const auto end : {passed, failed, incomplete, error}) {
+            Solution solution = Running();
+            ASSERT_TRUE(solution.SetTestState(1, "A", "a1", skip));
+            ASSERT_TRUE(solution.SetSequenceState(1, "B", skip));
+            EXPECT_TRUE(solution.SetTestState(1, "A", "a1", end)) << int(skip) << " -> " << int(end);
+            EXPECT_TRUE(solution.SetSequenceState(1, "B", end)) << int(skip) << " -> " << int(end);
+            EXPECT_EQ(solution.sequences.at("A").tests.at("a1").state[1], end);
+            EXPECT_EQ(solution.sequences.at("B").state[1], end);
+        }
     }
 }
 
@@ -359,14 +373,15 @@ TEST(SolutionStates, SkipAndDisableAlwaysApply)
     EXPECT_EQ(solution.sequences.at("A").tests.at("a1").state[1], disabled);
 }
 
-TEST(SolutionStates, StartDoesntOverwriteFlagDisabled)
+TEST(SolutionStates, FlagDisabledKeptByStartNotByEnd)
 {
     Solution solution = FromJson(s_splitGeneration);
     solution.SetTestEnable("A", "a2", false);
     solution.ResetStates(1);
     EXPECT_FALSE(solution.SetTestState(1, "A", "a2", running));
-    EXPECT_FALSE(solution.SetTestState(1, "A", "a2", passed));
     EXPECT_EQ(solution.sequences.at("A").tests.at("a2").state[1], disabled);
+    EXPECT_TRUE(solution.SetTestState(1, "A", "a2", passed));
+    EXPECT_EQ(solution.sequences.at("A").tests.at("a2").state[1], passed);
 }
 
 TEST(SolutionStates, SequenceSkipCascadesToIdleTestsOnly)
@@ -380,6 +395,20 @@ TEST(SolutionStates, SequenceSkipCascadesToIdleTestsOnly)
     EXPECT_EQ(a.tests.at("a2").state[1], skipped);
     EXPECT_EQ(a.tests.at("a3").state[1], skipped);
     EXPECT_EQ(a.tests.at("a2").state[2], idle);    // Other UUT untouched.
+}
+
+// Only skips cascade: tests that never ran stay idle under a failed or incomplete sequence.
+TEST(SolutionStates, SequenceEndOtherThanSkipDoesntCascade)
+{
+    for (const auto end : {passed, failed, incomplete, error}) {
+        Solution solution = Running();
+        ASSERT_TRUE(solution.SetTestState(1, "A", "a1", failed));
+        ASSERT_TRUE(solution.SetSequenceState(1, "A", end));
+        const auto& a = solution.sequences.at("A");
+        EXPECT_EQ(a.tests.at("a1").state[1], failed) << int(end);
+        EXPECT_EQ(a.tests.at("a2").state[1], idle) << int(end);
+        EXPECT_EQ(a.tests.at("a3").state[1], idle) << int(end);
+    }
 }
 
 TEST(SolutionStates, RepeatedSequenceSkipIsNoChange)
@@ -411,58 +440,94 @@ TEST(SolutionStates, UnknownTargetsIgnored)
 
 TEST(SolutionApplyProgress, MapsEveryEventType)
 {
+    using Frasy::Report::Result;
     struct Case {
         const char*    type;
-        bool           pass;
+        Result         result;
         bool           isTest;
         ExecutionState expected;
     };
-    for (const auto& [type, pass, isTest, expected] : std::initializer_list<Case> {
-           {"sequence_start", true, false, running},
-           {"sequence_end", true, false, passed},
-           {"sequence_end", false, false, failed},
-           {"sequence_disabled", true, false, disabled},
-           {"sequence_skipped", false, false, skipped},
-           {"test_start", true, true, running},
-           {"test_end", true, true, passed},
-           {"test_end", false, true, failed},
-           {"test_disabled", true, true, disabled},
-           {"test_skipped", true, true, skipped},
+    for (const auto& [type, result, isTest, expected] : std::initializer_list<Case> {
+           {"sequence_start", Result::Pass, false, running},
+           {"sequence_end", Result::Pass, false, passed},
+           {"sequence_end", Result::Fail, false, failed},
+           {"sequence_end", Result::Skipped, false, skipped},
+           {"sequence_end", Result::Disabled, false, disabled},
+           {"sequence_end", Result::Incomplete, false, incomplete},
+           {"sequence_end", static_cast<Result>(0xFF), false, failed},    // Unknown: never a pass.
+           {"test_start", Result::Pass, true, running},
+           {"test_end", Result::Pass, true, passed},
+           {"test_end", Result::Fail, true, failed},
+           {"test_end", Result::Skipped, true, skipped},
+           {"test_end", Result::Disabled, true, disabled},
+           {"test_end", Result::Incomplete, true, incomplete},
+           {"test_end", static_cast<Result>(0xFF), true, failed},
          }) {
-        Solution solution = Running();
+        const auto name     = std::string(Frasy::Report::toString(result));
+        Solution   solution = Running();
         if (isTest) {
-            EXPECT_TRUE(solution.ApplyProgress(type, 2, "b2", "B", pass)) << type;
-            EXPECT_EQ(solution.sequences.at("B").tests.at("b2").state[2], expected) << type << " " << pass;
+            EXPECT_TRUE(solution.ApplyProgress(type, 2, "b2", "B", result)) << type << " " << name;
+            EXPECT_EQ(solution.sequences.at("B").tests.at("b2").state[2], expected) << type << " " << name;
             EXPECT_EQ(solution.sequences.at("B").state[2], idle) << type;
         }
         else {
-            EXPECT_TRUE(solution.ApplyProgress(type, 2, "B", "", pass)) << type;
-            EXPECT_EQ(solution.sequences.at("B").state[2], expected) << type << " " << pass;
+            EXPECT_TRUE(solution.ApplyProgress(type, 2, "B", "", result)) << type << " " << name;
+            EXPECT_EQ(solution.sequences.at("B").state[2], expected) << type << " " << name;
         }
         EXPECT_EQ(solution.sequences.at("B").state[1], idle) << type;    // Other UUT untouched.
     }
 }
 
-TEST(SolutionApplyProgress, IgnoresExpectationsAndUnknownTypes)
+TEST(SolutionApplyProgress, SequenceEndSkippedOrDisabledCascades)
 {
-    Solution solution = Running();
-    EXPECT_FALSE(solution.ApplyProgress("expectation", 1, "Voltage", "A", false));
-    EXPECT_FALSE(solution.ApplyProgress("", 1, "A", "", true));
-    EXPECT_FALSE(solution.ApplyProgress("Sequence_Start", 1, "A", "", true));
-    EXPECT_FALSE(solution.ApplyProgress("test_start", 1, "a1", "Z", true));    // Unknown parent.
-    for (const auto& [sName, sequence] : solution.sequences) {
-        EXPECT_EQ(sequence.state, (std::vector {idle, idle, idle})) << sName;
+    using Frasy::Report::Result;
+    for (const auto& [result, expected] :
+         {std::pair {Result::Skipped, skipped}, std::pair {Result::Disabled, disabled}}) {
+        Solution solution = Running();
+        ASSERT_TRUE(solution.ApplyProgress("sequence_start", 1, "B", "", Result::Pass));
+        ASSERT_TRUE(solution.ApplyProgress("sequence_end", 1, "B", "", result));
+        for (const auto& [tName, test] : solution.sequences.at("B").tests) {
+            EXPECT_EQ(test.state[1], expected) << tName;
+        }
     }
 }
 
-TEST(SolutionApplyProgress, LuaDisabledTestSequence)
+TEST(SolutionApplyProgress, IgnoresExpectationsAndUnknownTypes)
 {
-    // What the binding forwards for a disabled test: start (pass), then disabled and end, both not a pass.
+    using Frasy::Report::Result;
     Solution solution = Running();
-    EXPECT_TRUE(solution.ApplyProgress("test_start", 1, "a2", "A", true));
-    EXPECT_TRUE(solution.ApplyProgress("test_disabled", 1, "a2", "A", false));
-    EXPECT_FALSE(solution.ApplyProgress("test_end", 1, "a2", "A", false));
+    EXPECT_FALSE(solution.ApplyProgress("expectation", 1, "Voltage", "A", Result::Fail));
+    EXPECT_FALSE(solution.ApplyProgress("", 1, "A", "", Result::Pass));
+    EXPECT_FALSE(solution.ApplyProgress("Sequence_Start", 1, "A", "", Result::Pass));
+    EXPECT_FALSE(solution.ApplyProgress("test_start", 1, "a1", "Z", Result::Pass));    // Unknown parent.
+    // No longer sent: the end events carry skips.
+    EXPECT_FALSE(solution.ApplyProgress("sequence_skipped", 1, "A", "", Result::Skipped));
+    EXPECT_FALSE(solution.ApplyProgress("test_disabled", 1, "a1", "A", Result::Disabled));
+    for (const auto& [sName, sequence] : solution.sequences) {
+        EXPECT_EQ(sequence.state, (std::vector {idle, idle, idle})) << sName;
+        for (const auto& [tName, test] : sequence.tests) {
+            EXPECT_EQ(test.state, (std::vector {idle, idle, idle})) << tName;
+        }
+    }
+}
+
+// What Lua sends for a disabled test: its start, then its end with the disabled result.
+TEST(SolutionApplyProgress, LuaDisabledTest)
+{
+    using Frasy::Report::Result;
+    // Disabled from Lua only: it runs, then ends disabled.
+    Solution solution = Running();
+    EXPECT_TRUE(solution.ApplyProgress("test_start", 1, "a2", "A", Result::Pass));
+    EXPECT_TRUE(solution.ApplyProgress("test_end", 1, "a2", "A", Result::Disabled));
     EXPECT_EQ(solution.sequences.at("A").tests.at("a2").state[1], disabled);
+
+    // Disabled from C++: disabled from the start, which the start event doesn't change.
+    Solution flagged = FromJson(s_splitGeneration);
+    flagged.SetTestEnable("A", "a2", false);
+    flagged.ResetStates(1);
+    EXPECT_FALSE(flagged.ApplyProgress("test_start", 1, "a2", "A", Result::Pass));
+    EXPECT_FALSE(flagged.ApplyProgress("test_end", 1, "a2", "A", Result::Disabled));
+    EXPECT_EQ(flagged.sequences.at("A").tests.at("a2").state[1], disabled);
 }
 
 // =============================================================================

@@ -375,9 +375,7 @@ bool Orchestrator::initLua(sol::state_view lua, std::size_t uut, Stage stage)
                 // Expectations don't change states: skip the lock, they are the most frequent event.
                 if (type != "expectation") {
                     std::lock_guard lock(m_solutionMutex);
-                    if (m_solution.ApplyProgress(type, uut, name, parentA, value == Report::Result::Pass)) {
-                        ++m_solutionRevision;
-                    }
+                    if (m_solution.ApplyProgress(type, uut, name, parentA, value)) { ++m_solutionRevision; }
                 }
                 if (m_progressCallback) { m_progressCallback(type, uut, name, parentA, parentB, value); }
             };

@@ -26,7 +26,8 @@ enum ExecutionState {
     passed,
     failed,
     error,
-    skipped,    //!< Unmet requirement.
+    skipped,       //!< Unmet requirement.
+    incomplete,    //!< Sequence holding a disabled test, none failed.
 };
 }
 

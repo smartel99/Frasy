@@ -899,18 +899,17 @@ TEST_F(OrchestratorSolutionTest, RunReportsSkipsAndDisables)
         EXPECT_EQ(stateOf(solution, uut, "Partial", "P2"), disabled);
         // A disabled test makes its sequence incomplete.
         EXPECT_EQ(sequenceEnd(uut, "Partial"), Result::Incomplete);
-        EXPECT_EQ(stateOf(solution, uut, "Partial"), failed);    // 4b: incomplete.
+        EXPECT_EQ(stateOf(solution, uut, "Partial"), incomplete);
     }
 
-    // The new types reach the user callback too.
+    // Skips reach the user callback through the end events.
     std::lock_guard lock(m_eventsMutex);
-    const auto      has = [&](const std::string& type, const std::string& name) {
-        return std::ranges::any_of(m_events, [&](const Event& e) { return e.type == type && e.name == name; });
+    const auto      has = [&](const std::string& type, const std::string& name, Result result) {
+        return std::ranges::any_of(
+          m_events, [&](const Event& e) { return e.type == type && e.name == name && e.result == result; });
     };
-    EXPECT_TRUE(has("sequence_skipped", "Gated"));
-    EXPECT_TRUE(has("sequence_disabled", "Off"));
-    EXPECT_TRUE(has("test_skipped", "T2"));
-    EXPECT_TRUE(has("test_disabled", "P2"));
+    EXPECT_TRUE(has("test_end", "T2", Result::Skipped));
+    EXPECT_TRUE(has("test_end", "P2", Result::Disabled));
 }
 
 // =============================================================================
@@ -936,7 +935,7 @@ TEST_F(OrchestratorSolutionTest, RunHonoursEnableFlags)
         EXPECT_EQ(stateOf(solution, uut, "Mix", "M1"), passed);
         EXPECT_EQ(stateOf(solution, uut, "Mix", "M2"), disabled);
         EXPECT_EQ(sequenceEnd(uut, "Mix"), Result::Incomplete);
-        EXPECT_EQ(stateOf(solution, uut, "Mix"), failed);    // 4b: incomplete.
+        EXPECT_EQ(stateOf(solution, uut, "Mix"), incomplete);
     }
     // Lua really didn't run them: they would have left a marker.
     EXPECT_FALSE(std::filesystem::exists(m_root / "ran_d1"));
@@ -1065,7 +1064,7 @@ TEST_F(DemoTestViewerTest, EveryStateOnItsUut)
       {"Communication", "Link", {passed, passed, failed}},
       {"Communication", "Report", {passed, passed, idle}},
       // Extended disabled from Lua: the sequence is incomplete.
-      {"Optional", "", {failed, failed, failed}},    // 4b: incomplete.
+      {"Optional", "", {incomplete, incomplete, incomplete}},
       {"Optional", "Basic", {passed, passed, passed}},
       {"Optional", "Extended", {disabled, disabled, disabled}},
     });
@@ -1090,7 +1089,7 @@ TEST_F(DemoTestViewerTest, TogglesFromCpp)
     expectStates({
       {"Power", "", {passed, passed, passed}},
       // A disabled test makes its sequence incomplete, unless a failure wins (UUT 2).
-      {"Measurements", "", {failed, failed, failed}},    // 4b: incomplete on UUT 1 and 3.
+      {"Measurements", "", {incomplete, failed, incomplete}},
       {"Measurements", "Temperature", {disabled, disabled, disabled}},
       {"Measurements", "Frequency", {passed, failed, passed}},
       {"Calibration", "", {disabled, disabled, disabled}},

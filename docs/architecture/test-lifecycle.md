@@ -267,6 +267,7 @@ enum ExecutionState {
     failed,     // One or more expectations failed
     error,      // Still running when the run ended
     skipped,    // Unmet requirement
+    incomplete, // Sequence holding a disabled test, none failed
 };
 ```
 
@@ -275,17 +276,15 @@ The orchestrator updates these states live during a run, from the events Lua rep
 
 - **Run start** (after the run's generation): every state goes back to `idle`, or `disabled` for disabled
   entries; UUTs disabled with `toggleUut()` are `disabled` everywhere.
-- **Start / end events** set `running`, then `passed` or `failed`. They never overwrite `disabled` or
-  `skipped`: Lua still reports the start and the end of those. A scope that stops the run
-  (`ErrorPolicy.stopAll`, a Lua error) still ends, as `failed`.
-- **`*_disabled` / `*_skipped` events** always apply; on a sequence, also to its tests not reached yet.
-  Lua reports `sequence_skipped` / `sequence_disabled` right after `sequence_start`, and `test_skipped` /
-  `test_disabled` right before `test_end`.
+- **Start events** set `running`, but never over `disabled` or `skipped`: Lua reports the start of those too.
+- **End events** set the state of their result: `passed`, `failed`, `skipped`, `disabled` or `incomplete`, and
+  always apply: the end is what Lua decided. A scope that stops the run (`ErrorPolicy.stopAll`, a Lua error)
+  still ends, as `failed`.
+- A sequence ending `skipped` or `disabled` takes its tests not reached yet along. Lua reports that end right
+  after the sequence's start, and nothing about its tests.
 - **Run end**: whatever is still `running` was cut short and becomes `error`, e.g. a sequence split by `Sync()`
   when another UUT stops the run before its next section. What was never reached stays `idle`, although the
   report fails it.
-- A sequence holding a disabled test is `incomplete` in the report; its state shows `failed` until the viewer
-  gets an `incomplete` state.
 
 `waiting` is not used yet. The rules live in `Models::Solution::ApplyProgress()` and the state setters it uses.
 
@@ -321,9 +320,9 @@ Orchestrator.Disable("Power On", "Check Voltage")
 A disabled scope's result is `disabled`, and the sequence holding a disabled test is `incomplete`
 (see [Scope Results](#scope-results)).
 
-The `test_viewer` demo product (`demo_mode/src/lua/user/test_viewer/`) reaches every execution state on its
-3 UUTs, disables a test from Lua, and is meant to be toggled from the Test Viewer (++f6++) between runs. Each
-test pauses `Context.values.gui.pace` milliseconds (400 by default) so progress can be followed.
+The `test_viewer` demo product (`demo_mode/src/lua/user/test_viewer/`) reaches every execution state but
+`waiting` and `error` on its 3 UUTs, disables a test from Lua, and is meant to be toggled from the Test Viewer
+(++f6++) between runs. Each test pauses `Context.values.gui.pace` milliseconds (400 by default) so progress can be followed.
 
 ---
 

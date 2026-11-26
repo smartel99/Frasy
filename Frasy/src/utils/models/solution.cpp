@@ -120,7 +120,7 @@ bool IsSkip(ExecutionState state)
 /// Apply the transition rules to one state, see Solution::SetSequenceState().
 bool Transition(ExecutionState& current, ExecutionState next)
 {
-    if (current == next || (IsSkip(current) && !IsSkip(next))) { return false; }
+    if (current == next || (IsSkip(current) && next == running)) { return false; }
     current = next;
     return true;
 }
@@ -151,18 +151,27 @@ bool Solution::SetTestState(std::size_t uut, const std::string& sequence, const 
     return Transition(t->second.state[uut], state);
 }
 
-bool Solution::ApplyProgress(
-  std::string_view type, std::size_t uut, const std::string& name, const std::string& parent, bool pass)
+namespace {
+ExecutionState EndState(Report::Result result)
 {
-    const ExecutionState end = pass ? passed : failed;
+    switch (result) {
+        case Report::Result::Pass: return passed;
+        case Report::Result::Skipped: return skipped;
+        case Report::Result::Disabled: return disabled;
+        case Report::Result::Incomplete: return incomplete;
+        case Report::Result::Fail: return failed;
+    }
+    return failed;    // Never shows an unknown result as a pass.
+}
+}    // namespace
+
+bool Solution::ApplyProgress(
+  std::string_view type, std::size_t uut, const std::string& name, const std::string& parent, Report::Result result)
+{
     if (type == "sequence_start") { return SetSequenceState(uut, name, running); }
-    if (type == "sequence_end") { return SetSequenceState(uut, name, end); }
-    if (type == "sequence_disabled") { return SetSequenceState(uut, name, disabled); }
-    if (type == "sequence_skipped") { return SetSequenceState(uut, name, skipped); }
+    if (type == "sequence_end") { return SetSequenceState(uut, name, EndState(result)); }
     if (type == "test_start") { return SetTestState(uut, parent, name, running); }
-    if (type == "test_end") { return SetTestState(uut, parent, name, end); }
-    if (type == "test_disabled") { return SetTestState(uut, parent, name, disabled); }
-    if (type == "test_skipped") { return SetTestState(uut, parent, name, skipped); }
+    if (type == "test_end") { return SetTestState(uut, parent, name, EndState(result)); }
     return false;
 }
 

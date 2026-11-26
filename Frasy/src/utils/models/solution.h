@@ -17,6 +17,7 @@
 #ifndef KONGSBERG_FRASY_FRASY_SRC_UTILS_MODELS_SOLUTION_H
 #define KONGSBERG_FRASY_FRASY_SRC_UTILS_MODELS_SOLUTION_H
 #include "sequence.h"
+#include "utils/report/result_value.h"
 
 #include <istream>
 #include <string>
@@ -68,9 +69,9 @@ struct Solution {
     void ResetStates(std::size_t uutCount);
 
     /**
-     * Set a sequence's state for a UUT. `running`, `passed`, `failed` and `error` never overwrite `disabled` or
-     * `skipped` (Lua reports the start of those, and the end too for tests). `disabled` and `skipped` always apply,
-     * and also to the sequence's tests that are still idle.
+     * Set a sequence's state for a UUT. `running` never overwrites `disabled` or `skipped`: Lua reports the start of
+     * those too. Any other state applies: an end is authoritative. `disabled` and `skipped` also apply to the
+     * sequence's tests that are still idle.
      * @return true if the state changed, false if unchanged, refused or the sequence or UUT is unknown
      */
     bool SetSequenceState(std::size_t uut, const std::string& sequence, ExecutionState state);
@@ -78,13 +79,17 @@ struct Solution {
     bool SetTestState(std::size_t uut, const std::string& sequence, const std::string& test, ExecutionState state);
 
     /**
-     * Apply an event of Lua's `__progress.report(type, uut, name, parentA, parentB, pass)`.
+     * Apply an event of Lua's `__progress.report(type, uut, name, parentA, parentB, result)`.
      * `name` is the sequence for sequence events, the test for test events (`parent` is then its sequence).
-     * Expectations and unknown types are ignored.
+     * Start events set `running`; end events set the state of their result. Expectations and unknown types are
+     * ignored.
      * @return true if a state changed
      */
-    bool ApplyProgress(
-      std::string_view type, std::size_t uut, const std::string& name, const std::string& parent, bool pass);
+    bool ApplyProgress(std::string_view   type,
+                       std::size_t        uut,
+                       const std::string& name,
+                       const std::string& parent,
+                       Report::Result     result);
 
     /// Mark every sequence and test of a UUT as disabled.
     void DisableUut(std::size_t uut);
