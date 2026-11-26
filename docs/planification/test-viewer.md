@@ -16,6 +16,7 @@ Builds on the existing skeleton in `Frasy/src/layers/test_viewer.{h,cpp}` (F6).
   | Running | filled orange |
   | Passed | filled green |
   | Failed / error | filled red |
+  | Incomplete (sequence with a disabled test, none failed) | **to be decided** (Phase 5) |
 
 - Sequences collapsed by default, auto-expand when they start, auto-collapse when they **pass**
   (failed ones stay open). Manual toggling by the operator is otherwise respected.
@@ -188,8 +189,8 @@ Needs Phase 1. Must land before Phase 5 shows states: until flags gate Lua, `Res
 entry `disabled` while Lua still runs it, and its failures or aborts would be shown as gray.
 
 - `resetRunStates()` snapshots `Solution::DisabledScopes()` (only what's disabled, in order) under the solution
-  lock; `pushEnableList()` writes it after `loadTests()` in every validation and execution state (generation
-  doesn't need it). Nothing disabled → `{}`, as before, so headless and MCP see no change.
+  lock; `pushEnableList()` (`pushSelection()` since 4b) writes it after `loadTests()` in every validation and
+  execution state (generation doesn't need it). Nothing disabled → `{}`, as before, so headless and MCP see no change.
 - Shape `{ [seq] = { enabled = b, tests = { [test] = { enabled = b } } } }`: tests nested so a test named
   `enabled` can't collide with the sequence's flag (the first draft had them flat).
 - `Orchestrator.Enable/Disable` write that shape. `Disable(seq)` keeps its tests' flags; `Enable(seq)` after
@@ -213,12 +214,25 @@ entry `disabled` while Lua still runs it, and its failures or aborts would be sh
 After the rebase onto PR38, whose `test_end` / `sequence_end` carry a `Report::Result` (`pass`, `fail`,
 `skipped`, `disabled`, `incomplete`).
 
-- `ApplyProgress` reads the result of the end events; Phase 4's `*_skipped` / `*_disabled` events are dropped.
-- The end event's result is authoritative, so a scope Lua re-enables shows its real result (review finding 2).
-- State becomes idle / running / ended with a `Report::Result`, instead of a second result enum. `incomplete`
-  sequences need their own bullet (**to be decided**).
+- Rebase fallout first, in its own commits: PR38's tests wrote the flat `enable_list` directly and now go through
+  `Orchestrator.Disable`; progress and run tests read result strings; aborts end `fail`, so a run-level `error`
+  is covered by a sequence split by `Sync()` that another UUT's abort cuts short.
+- `ApplyProgress(type, uut, name, parent, Report::Result)`; Phase 4's `*_skipped` / `*_disabled` events are
+  dropped, the end events carry skips.
+- `ExecutionState` gains `incomplete` (additive) rather than being replaced by idle / running / `Report::Result`:
+  `idle`, `running`, `waiting` and `error` have no result, and the enum is visible to derived apps.
+- Start events never overwrite `disabled` / `skipped`; end events always apply. Only `skipped` / `disabled`
+  sequence ends cascade to idle tests: tests that never ran stay `idle` under a failed sequence, although the
+  report fails them.
+- The operator wins (review finding 2): C++ writes its snapshot to a separate `Context.orchestrator.selection`
+  (`pushSelection()`); `IsScopeEnabled` requires both it and `enable_list`. `Orchestrator.Enable` on a scope the
+  operator disabled leaves it disabled and logs a warning; Lua can still disable more. A scope Lua enabled again
+  would otherwise run while shown gray, and end `disabled` instead of `error` when cut short.
 - A test that stops the run now ends `fail`: `error` remains only for scopes still running when the run ends.
-- Demo expectations change: `Optional` and the toggled `Measurements` end `incomplete`.
+- `progress_events.cpp` stays next to PR38's `progress.cpp`: it checks the exact order through real generation and
+  across sections.
+- Demo: `Optional` and the toggled `Measurements` (UUT 1 and 3) end `incomplete`; the demo no longer reaches
+  `error`. The bullet of `incomplete` is decided in Phase 5.
 
 ### Phase 6c — Scope dependencies
 
@@ -277,7 +291,7 @@ preconditions). It is Debug only (other configurations verify the `lua/user` has
   `MainApplicationLayer`, default `false`), a `config.json` key, build type (non-Dist only), or a mix.
   Any of these is public API and is flagged before implementation.
 - Whether enable flags persist across runs (current plan) or reset after each run.
-- Bullet of an `incomplete` sequence (4b).
+- Bullet of an `incomplete` sequence (Phase 5).
 - 6c: `ToRun` vs `ToBeEnabled`; whether `Requires(Sequence():ToRun())` also locks the sequence's tests.
 
 ## Found along the way (separate follow-ups)
