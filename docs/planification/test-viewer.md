@@ -47,9 +47,13 @@ Ordered so each phase builds and runs on its own, and the first visible result (
 One commit per phase on `feature/test-viewer`.
 
 ```
-1 Model ──► 2 Generate on load ──► 3 State tracking ──► 4 Lua events ──► 6a Enable wiring ──► 5 Viewer UI ──► 7 Docs
-                                                                                     └──► 6b Test Selection window (unlock decision)
+1 Model ──► 2 Generate on load ──► 3 State tracking ──► 4 Lua events ──► 6a Enable wiring ──► rebase onto PR38
+  ──► 4b Results from PR38 ──► 6c Dependencies ──► 5 Viewer UI ──► 7 Docs
+                                                └──► 6b Test Selection window (unlock decision)
 ```
+
+PR38 (`feature/test-report-result`, result strings and report formats) changes what Phase 4 built on: the branch is
+rebased onto it after 6a, then 4b and 6c adapt to it.
 
 ### Phase 1 — Model
 
@@ -183,13 +187,57 @@ Needs 1–4 for real data, but can be developed against 1–3.
 Needs Phase 1. Must land before Phase 5 shows states: until flags gate Lua, `ResetStates()` marks an unchecked
 entry `disabled` while Lua still runs it, and its failures or aborts would be shown as gray.
 
-- After `loadTests()` in both validation and execution states, push `m_solution` flags into
-  `Context.orchestrator.enable_list` as `{ [seq] = { enabled = b, [test] = { enabled = b } } }`.
-- Fix `Orchestrator.Enable/Disable` to write that same shape; `IsScopeEnabled` defaults a missing test entry to `true`.
+- `resetRunStates()` snapshots `Solution::DisabledScopes()` (only what's disabled, in order) under the solution
+  lock; `pushEnableList()` writes it after `loadTests()` in every validation and execution state (generation
+  doesn't need it). Nothing disabled → `{}`, as before, so headless and MCP see no change.
+- Shape `{ [seq] = { enabled = b, tests = { [test] = { enabled = b } } } }`: tests nested so a test named
+  `enabled` can't collide with the sequence's flag (the first draft had them flat).
+- `Orchestrator.Enable/Disable` write that shape. `Disable(seq)` keeps its tests' flags; `Enable(seq)` after
+  `Disable(seq)` re-enables (it did nothing before). `IsScopeEnabled` treats a missing sequence or test entry as
+  enabled.
+- `setSequenceEnable` / `setTestEnable` return `false` while running: the run uses its start snapshot.
+- Lua-side test-level `Disable` needs the test registered, i.e. from its sequence's body after `Test()` (tests are
+  registered when the body runs); the fixture's `Generate()` registers everything, real runs don't.
+- Tests: Lua shape and semantics (`enable_disable.cpp`, `progress_events.cpp` through `Orchestrator.Disable`),
+  `DisabledScopes()` (`FrasyTest_Models`), real runs gated by the C++ flags with marker files proving Lua skipped
+  them, setters refused during a run (`FrasyTest_OrchestratorSolution`).
+- Demo product `demo_mode/src/lua/user/test_viewer` (3 UUTs): every state, UUT-dependent outcomes (UUT 2 fails and
+  skips, UUT 3 aborts in the last sequence), a test disabled from Lua, paced tests (`Context.values.gui.pace`,
+  400 ms by default) to follow progress. Toggled from the F6 skeleton's checkboxes until 5 / 6b. Run as is by
+  `DemoTestViewerTest` (pace 0), with and without C++ toggles, so it can't drift from what it claims.
+  No `Sync()` in it: an abort stops every UUT's later sections (see follow-ups), which would hide the other UUTs'
+  results; a sequence running across sections is covered by the orchestrator tests instead.
+
+### Phase 4b — Results from PR38
+
+After the rebase onto PR38, whose `test_end` / `sequence_end` carry a `Report::Result` (`pass`, `fail`,
+`skipped`, `disabled`, `incomplete`).
+
+- `ApplyProgress` reads the result of the end events; Phase 4's `*_skipped` / `*_disabled` events are dropped.
+- The end event's result is authoritative, so a scope Lua re-enables shows its real result (review finding 2).
+- State becomes idle / running / ended with a `Report::Result`, instead of a second result enum. `incomplete`
+  sequences need their own bullet (**to be decided**).
+- A test that stops the run now ends `fail`: `error` remains only for scopes still running when the run ends.
+- Demo expectations change: `Optional` and the toggled `Measurements` end `incomplete`.
+
+### Phase 6c — Scope dependencies
+
+Fixes review finding 1 (validation states get the enable list, so a disabled scope can break a dependent that
+reads it). Discussed, not yet detailed:
+
+- A disabled scope counts as passed for `Requires(...):ToPass()`, so its dependents run. `ToFail` is then unmet
+  and `ToBeComplete` met. `HasPassed` / `HasBeenSkipped` keep the real result (as PR38 states); the disabled scope
+  stays disabled in logs and reports, and the board is `incomplete`.
+- `value` dependents (a `Value()` read of a disabled scope) are the only cascade: generation records
+  `{ reader, source, name }` edges, C++ computes the effective disabled set (transitive, not stored).
+- `Requires(...):ToRun()` marks a scope that can't be disabled (`Test()` / `Sequence()` for the current scope).
+  A target is locked while an enabled scope requires it to run; setters refuse it, Lua `Disable` raises.
+- Limit: only what runs at generation is seen. `GetValue` on a disabled source raises a clear error.
+- Check: `Team.Sync` treats anything but `pass` as a failure; disabled tests on team products.
 
 ### Phase 6b — Test Selection window
 
-Needs 6a. Waits for the unlock decision (see open points).
+Needs 6a and 6c. Waits for the unlock decision (see open points).
 
 - New `TestSelection` layer: same ordered tree, one checkbox per sequence/test, all inside
   `BeginDisabled(isRunning())`. "Enable all" button.
@@ -229,6 +277,8 @@ preconditions). It is Debug only (other configurations verify the `lua/user` has
   `MainApplicationLayer`, default `false`), a `config.json` key, build type (non-Dist only), or a mix.
   Any of these is public API and is flagged before implementation.
 - Whether enable flags persist across runs (current plan) or reset after each run.
+- Bullet of an `incomplete` sequence (4b).
+- 6c: `ToRun` vs `ToBeEnabled`; whether `Requires(Sequence():ToRun())` also locks the sequence's tests.
 
 ## Found along the way (separate follow-ups)
 
@@ -254,3 +304,8 @@ preconditions). It is Debug only (other configurations verify the `lua/user` has
   regenerated since the headless and MCP commits; regenerated in its own commit, which fixes nothing at runtime.
 - `scripts/Windows/generate_hashes.bat` (a Frasy build step) assumes Frasy is a product's submodule
   (`../../src/lua/user`); building from this repository prints "The system cannot find the path specified".
+- `BadScope("S: %s, T: %s", ...)` in `Orchestrator.Enable/Disable` doesn't format its arguments: the error shows
+  the literal `S: %s, T: %s`.
+- When one UUT's run fails (abort, Lua error), `runSections()` stops before the next section for every UUT
+  (`hasAnyUutCrashed()`): the other UUTs' later sequences are never run and end as `error` / empty in the viewer.
+  Possibly intended for teams and sync barriers, but surprising with independent UUTs.
