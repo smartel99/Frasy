@@ -277,28 +277,29 @@ like the headless runner's stdout.
 
 ```cpp
 m_orchestrator.setProgressCallback([](const std::string& type, std::size_t uut, const std::string& name,
-                                      const std::string& parentA, const std::string& parentB, bool pass) {
+                                      const std::string& parentA, const std::string& parentB,
+                                      Frasy::Report::Result result) {
     // ...
 });
 ```
 
-| `type` | `name` | `parentA` | `parentB` | `pass` |
+| `type` | `name` | `parentA` | `parentB` | `result` |
 |---|---|---|---|---|
-| `sequence_start` | sequence | | | `true` |
-| `sequence_end` | sequence | | | result |
-| `sequence_skipped` | sequence | | | `true` |
-| `sequence_disabled` | sequence | | | `true` |
-| `test_start` | test | sequence | | `true` |
-| `test_end` | test | sequence | | result, `true` for a skipped or disabled test |
-| `test_skipped` | test | sequence | | `true` |
-| `test_disabled` | test | sequence | | `true` |
-| `expectation` | expectation | sequence | test | result |
+| `sequence_start` | sequence | | | `Pass` |
+| `sequence_end` | sequence | | | its result: `Pass`, `Fail`, `Skipped`, `Disabled` or `Incomplete` |
+| `sequence_skipped` | sequence | | | `Skipped` |
+| `sequence_disabled` | sequence | | | `Disabled` |
+| `test_start` | test | sequence | | `Pass` |
+| `test_end` | test | sequence | | its result: `Pass`, `Fail`, `Skipped` or `Disabled` |
+| `test_skipped` | test | sequence | | `Skipped` |
+| `test_disabled` | test | sequence | | `Disabled` |
+| `expectation` | expectation | sequence | test | `Pass` or `Fail` |
 
-- A skipped or disabled sequence reports `sequence_start` then `sequence_skipped` / `sequence_disabled`, and never
-  a `sequence_end`.
-- A skipped or disabled test reports `test_start`, then `test_skipped` / `test_disabled`, then `test_end` with
-  `pass = true`: check the skip events before treating `test_end` as a pass.
-- An aborted scope (`ErrorPolicy.stopAll`, a Lua error) reports no end at all.
+- A skipped or disabled sequence reports `sequence_start`, `sequence_skipped` / `sequence_disabled`, then its
+  `sequence_end`. Its tests report nothing.
+- A skipped or disabled test reports `test_start`, `test_skipped` / `test_disabled`, then its `test_end`.
+- A scope that stops the run (`ErrorPolicy.stopAll`, a Lua error) still ends, with `Fail`.
+- A sequence holding a disabled test ends `Incomplete`, unless one of its tests failed.
 - Ignore types you don't know: more may be added.
 
 ---

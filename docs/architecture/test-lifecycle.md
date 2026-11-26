@@ -265,7 +265,7 @@ enum ExecutionState {
     running,    // Currently executing
     passed,     // Completed successfully
     failed,     // One or more expectations failed
-    error,      // Uncaught exception
+    error,      // Still running when the run ended
     skipped,    // Unmet requirement
 };
 ```
@@ -276,12 +276,16 @@ The orchestrator updates these states live during a run, from the events Lua rep
 - **Run start** (after the run's generation): every state goes back to `idle`, or `disabled` for disabled
   entries; UUTs disabled with `toggleUut()` are `disabled` everywhere.
 - **Start / end events** set `running`, then `passed` or `failed`. They never overwrite `disabled` or
-  `skipped`: Lua still reports the start of those, and the end too for tests.
+  `skipped`: Lua still reports the start and the end of those. A scope that stops the run
+  (`ErrorPolicy.stopAll`, a Lua error) still ends, as `failed`.
 - **`*_disabled` / `*_skipped` events** always apply; on a sequence, also to its tests not reached yet.
-  Lua reports `sequence_skipped` / `sequence_disabled` right after `sequence_start` (and never a
-  `sequence_end`), and `test_skipped` / `test_disabled` right before `test_end` (which keeps `pass = true`).
-- **Run end**: whatever is still `running` was aborted (e.g. `ErrorPolicy.stopAll`, a Lua error) and becomes
-  `error`. What was never reached stays `idle`.
+  Lua reports `sequence_skipped` / `sequence_disabled` right after `sequence_start`, and `test_skipped` /
+  `test_disabled` right before `test_end`.
+- **Run end**: whatever is still `running` was cut short and becomes `error`, e.g. a sequence split by `Sync()`
+  when another UUT stops the run before its next section. What was never reached stays `idle`, although the
+  report fails it.
+- A sequence holding a disabled test is `incomplete` in the report; its state shows `failed` until the viewer
+  gets an `incomplete` state.
 
 `waiting` is not used yet. The rules live in `Models::Solution::ApplyProgress()` and the state setters it uses.
 
