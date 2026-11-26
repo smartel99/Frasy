@@ -61,13 +61,11 @@ local function KeepTraceback(err)
     return tostring(err) .. "\r\n" .. traceback
 end
 
---- enable_list: { [sequence] = { enabled = boolean, tests = { [test] = { enabled = boolean } } } }
---- A missing sequence or test entry is enabled.
-local function IsScopeEnabled(scope)
-    if not Orchestrator.HasScope(scope) then
-        error(NotFound())
-    end
-    local sequence = Context.orchestrator.enable_list[scope.sequence]
+--- Whether @p scope is enabled in @p list:
+--- { [sequence] = { enabled = boolean, tests = { [test] = { enabled = boolean } } } }.
+--- A missing list, sequence or test entry is enabled.
+local function IsEnabledIn(list, scope)
+    local sequence = list and list[scope.sequence]
     if sequence == nil then
         return true
     end
@@ -76,6 +74,15 @@ local function IsScopeEnabled(scope)
     end
     local test = sequence.tests and sequence.tests[scope.test]
     return test == nil or test.enabled ~= false
+end
+
+--- Enabled in both the operator's selection (written by the host, read-only here) and enable_list
+--- (Orchestrator.Enable / Disable): Lua can disable more, never what the operator disabled.
+local function IsScopeEnabled(scope)
+    if not Orchestrator.HasScope(scope) then
+        error(NotFound())
+    end
+    return IsEnabledIn(Context.orchestrator.selection, scope) and IsEnabledIn(Context.orchestrator.enable_list, scope)
 end
 
 --- Entry of a sequence in enable_list, created enabled if missing.
@@ -768,10 +775,14 @@ function Orchestrator.HasBeenSkipped(scope)
 end
 
 --- Set the enable flag of a sequence (`test` nil) or of a test. A sequence keeps its tests' flags.
+--- Enabling doesn't override the operator's selection.
 local function SetScopeEnabled(sequence, test, enabled)
     local scope = Scope:New(sequence, test)
     if not Orchestrator.HasScope(scope) then
         error(BadScope("S: %s, T: %s", tostring(sequence), tostring(test)))
+    end
+    if enabled and not IsEnabledIn(Context.orchestrator.selection, scope) then
+        Log.W(string.format("%s was disabled by the operator: it stays disabled", scope:ToString()))
     end
     local entry = EnableListEntry(sequence)
     if test == nil then

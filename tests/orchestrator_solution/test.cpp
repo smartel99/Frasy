@@ -125,6 +125,16 @@ Sequence("Split", function()
 end)
 )";
 
+// Runs: R1's sequence enables it from Lua, which can't override the operator's selection.
+constexpr auto s_productReenable = R"(
+Sequence("Re", function()
+    Test("R1", function()
+        if Context.info.stage == Stage.execution then mark("ran_r1") end
+    end)
+    if Context.info.stage == Stage.execution then Orchestrator.Enable("Re", "R1") end
+end)
+)";
+
 // Runs: gated by the C++ enable flags. D1 and M2 fail, and leave a marker when they run.
 constexpr auto s_productFlags = R"(
 Sequence("Keep", function()
@@ -199,6 +209,7 @@ const std::vector<std::pair<std::string, const char*>> s_products = {
   {"skips", s_productSkips},
   {"flags", s_productFlags},
   {"split_abort", s_productSplitAbort},
+  {"reenable", s_productReenable},
 };
 }    // namespace
 
@@ -950,6 +961,31 @@ TEST_F(OrchestratorSolutionTest, RunHonoursEnableFlags)
     EXPECT_EQ(stateOf(again, 1, "Mix", "M2"), failed);
     EXPECT_TRUE(std::filesystem::exists(m_root / "ran_d1"));
     EXPECT_TRUE(std::filesystem::exists(m_root / "ran_m2"));
+}
+
+// The operator wins: a test disabled from C++ stays disabled when Lua enables it.
+TEST_F(OrchestratorSolutionTest, RunKeepsOperatorDisableOverLuaEnable)
+{
+    recordEvents();
+    ASSERT_TRUE(load("reenable"));
+    generateAndWait();
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Re", "R1", false));
+    ASSERT_TRUE(runAndWait());
+
+    const Solution solution = m_orchestrator.getSolution();
+    EXPECT_FALSE(std::filesystem::exists(m_root / "ran_r1"));
+    for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
+        SCOPED_TRACE(std::format("UUT {}", uut));
+        EXPECT_EQ(stateOf(solution, uut, "Re", "R1"), ExecutionState::disabled);
+        EXPECT_EQ(stateOf(solution, uut, "Re"), ExecutionState::incomplete);
+        EXPECT_EQ(sequenceEnd(uut, "Re"), Result::Incomplete);
+    }
+
+    // Enabled again by the operator: Lua's Enable is then harmless and R1 runs.
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Re", "R1", true));
+    ASSERT_TRUE(runAndWait());
+    EXPECT_TRUE(std::filesystem::exists(m_root / "ran_r1"));
+    EXPECT_EQ(stateOf(m_orchestrator.getSolution(), 1, "Re", "R1"), ExecutionState::passed);
 }
 
 TEST_F(OrchestratorSolutionTest, EnableSettersRefusedDuringRun)

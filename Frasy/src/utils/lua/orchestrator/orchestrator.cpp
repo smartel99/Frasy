@@ -615,7 +615,7 @@ void Orchestrator::resetRunStates()
     ++m_solutionRevision;
 }
 
-void Orchestrator::pushEnableList(sol::state_view lua) const
+void Orchestrator::pushSelection(sol::state_view lua) const
 {
     // After loadTests(), which resets it. Only what's disabled: a missing entry is enabled.
     sol::table list = lua.create_table();
@@ -626,7 +626,7 @@ void Orchestrator::pushEnableList(sol::state_view lua) const
         }
         list[scope.sequence] = lua.create_table_with("enabled", scope.enabled, "tests", tests);
     }
-    lua["Context"]["orchestrator"]["enable_list"] = list;
+    lua["Context"]["orchestrator"]["selection"] = list;
 }
 
 bool Orchestrator::runStageGenerate(bool regenerate)
@@ -714,7 +714,7 @@ bool Orchestrator::runStageVerify(sol::state_view team)
                     if (!initLua(sol::state_view(lua), uut, Stage::validation)) { return; }
                     loadEnvironment(sol::state_view(lua), m_environment);
                     loadTests(sol::state_view(lua), m_testsDir);
-                    pushEnableList(sol::state_view(lua));
+                    pushSelection(sol::state_view(lua));
                     if (hasTeam) {
                         std::lock_guard lock {mutex};
                         size_t          leader   = team["Context"]["team"]["players"][uut]["leader"];
@@ -830,7 +830,7 @@ void Orchestrator::runStageExecute(sol::state_view team, const std::vector<std::
                         // LoadIb(lua);
                         loadEnvironment(lua, m_environment);
                         loadTests(lua, m_testsDir);
-                        pushEnableList(lua);
+                        pushSelection(lua);
                         if (hasTeam) {
                             std::lock_guard lock {mutex};
                             size_t          leader   = team["Context"]["team"]["players"][uut]["leader"];

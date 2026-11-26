@@ -298,13 +298,16 @@ m_orchestrator.setTestEnable("Power On", "Check Voltage", false);
 ```
 
 - At the start of a run, right after its generation, the orchestrator takes a snapshot of what is disabled and
-  writes it into `Context.orchestrator.enable_list` of every validation and execution Lua state (after the tests
-  are loaded, which resets it). The run uses that snapshot; the setters return `false` until it ends.
-- Only disabled entries are written: with nothing disabled, Lua sees an empty list, as before.
+  writes it as the operator's selection (`Context.orchestrator.selection`) of every validation and execution Lua
+  state (after the tests are loaded, which resets it). The run uses that snapshot; the setters return `false`
+  until it ends.
+- Only disabled entries are written: with nothing disabled, Lua sees an empty selection.
 - Disabled scopes are shown `disabled` from the start of the run, and Lua skips them with reason "Disabled".
 
-In Lua, `Orchestrator.Enable(sequence[, test])` / `Orchestrator.Disable(sequence[, test])` change the same list
-during a run:
+In Lua, `Orchestrator.Enable(sequence[, test])` / `Orchestrator.Disable(sequence[, test])` change the product's
+own list (`enable_list`) during a run. A scope runs only if both the operator's selection and that list enable it:
+Lua can disable more, but **the operator wins**. `Enable` on a scope the operator disabled leaves it disabled and
+logs a warning.
 
 ```lua
 -- enable_list = { [sequence] = { enabled = boolean, tests = { [test] = { enabled = boolean } } } }
@@ -322,7 +325,8 @@ A disabled scope's result is `disabled`, and the sequence holding a disabled tes
 
 The `test_viewer` demo product (`demo_mode/src/lua/user/test_viewer/`) reaches every execution state but
 `waiting` and `error` on its 3 UUTs, disables a test from Lua, and is meant to be toggled from the Test Viewer
-(++f6++) between runs. Each test pauses `Context.values.gui.pace` milliseconds (400 by default) so progress can be followed.
+(++f6++) between runs. Each test pauses `Context.values.gui.pace` milliseconds (400 by default) so progress
+can be followed.
 
 ---
 
