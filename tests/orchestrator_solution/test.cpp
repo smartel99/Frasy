@@ -125,13 +125,16 @@ Sequence("Split", function()
 end)
 )";
 
-// Runs: R1's sequence enables it from Lua, which can't override the operator's selection.
-constexpr auto s_productReenable = R"(
+// Runs: R1 still calls the removed Orchestrator.Disable when executing. R2 leaves a marker when it runs.
+constexpr auto s_productRemoved = R"(
 Sequence("Re", function()
     Test("R1", function()
-        if Context.info.stage == Stage.execution then mark("ran_r1") end
+        if Context.info.stage == Stage.execution then Orchestrator.Disable("Re", "R2") end
     end)
-    if Context.info.stage == Stage.execution then Orchestrator.Enable("Re", "R1") end
+    Test("R2", function()
+        Requires(Test("R1"):ToBeBefore())
+        if Context.info.stage == Stage.execution then mark("ran_r2") end
+    end)
 end)
 )";
 
@@ -157,14 +160,10 @@ Sequence("Mix", function()
 end)
 )";
 
-// Runs: skipped and disabled scopes, disabled in Lua with Orchestrator.Disable(): "Setup" (first) disables "Off",
-// "Partial" disables its own P2.
+// Runs: skipped and disabled scopes. The test disables "Off" and "Partial"'s P2 from C++.
 constexpr auto s_productSkips = R"(
 Sequence("Setup", function()
     Requires(Sequence():ToBeFirst())
-    if Context.info.stage == Stage.execution then
-        Orchestrator.Disable("Off")
-    end
     Test("S1", function() end)
 end)
 Sequence("Gate", function()
@@ -184,8 +183,6 @@ end)
 Sequence("Partial", function()
     Test("P1", function() end)
     Test("P2", function() end)
-    -- Test-level: only once the sequence's tests are registered, i.e. from its own body after Test().
-    if Context.info.stage == Stage.execution then Orchestrator.Disable("Partial", "P2") end
 end)
 )";
 
@@ -209,7 +206,7 @@ const std::vector<std::pair<std::string, const char*>> s_products = {
   {"skips", s_productSkips},
   {"flags", s_productFlags},
   {"split_abort", s_productSplitAbort},
-  {"reenable", s_productReenable},
+  {"removed", s_productRemoved},
 };
 }    // namespace
 
@@ -884,6 +881,9 @@ TEST_F(OrchestratorSolutionTest, RunReportsSkipsAndDisables)
 {
     recordEvents();
     ASSERT_TRUE(load("skips"));
+    generateAndWait();
+    ASSERT_TRUE(m_orchestrator.setSequenceEnable("Off", false));
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Partial", "P2", false));
     ASSERT_TRUE(runAndWait());
     m_orchestrator.setProgressCallback({});
 
@@ -902,7 +902,7 @@ TEST_F(OrchestratorSolutionTest, RunReportsSkipsAndDisables)
         EXPECT_EQ(stateOf(solution, uut, "Inner", "T2"), skipped);
         EXPECT_EQ(stateOf(solution, uut, "Inner"), failed);
         EXPECT_EQ(sequenceEnd(uut, "Inner"), Result::Fail);
-        // Disabled in Lua.
+        // Disabled by the operator.
         EXPECT_EQ(stateOf(solution, uut, "Off"), disabled);
         EXPECT_EQ(stateOf(solution, uut, "Off", "O1"), disabled);
         EXPECT_EQ(sequenceEnd(uut, "Off"), Result::Disabled);
@@ -963,29 +963,21 @@ TEST_F(OrchestratorSolutionTest, RunHonoursEnableFlags)
     EXPECT_TRUE(std::filesystem::exists(m_root / "ran_m2"));
 }
 
-// The operator wins: a test disabled from C++ stays disabled when Lua enables it.
-TEST_F(OrchestratorSolutionTest, RunKeepsOperatorDisableOverLuaEnable)
+// Only the operator disables: a product still calling Orchestrator.Disable fails loudly instead of running on.
+TEST_F(OrchestratorSolutionTest, RunFailsOnRemovedDisable)
 {
     recordEvents();
-    ASSERT_TRUE(load("reenable"));
-    generateAndWait();
-    ASSERT_TRUE(m_orchestrator.setTestEnable("Re", "R1", false));
+    ASSERT_TRUE(load("removed"));
     ASSERT_TRUE(runAndWait());
 
     const Solution solution = m_orchestrator.getSolution();
-    EXPECT_FALSE(std::filesystem::exists(m_root / "ran_r1"));
+    EXPECT_FALSE(std::filesystem::exists(m_root / "ran_r2"));
     for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
         SCOPED_TRACE(std::format("UUT {}", uut));
-        EXPECT_EQ(stateOf(solution, uut, "Re", "R1"), ExecutionState::disabled);
-        EXPECT_EQ(stateOf(solution, uut, "Re"), ExecutionState::incomplete);
-        EXPECT_EQ(sequenceEnd(uut, "Re"), Result::Incomplete);
+        EXPECT_EQ(stateOf(solution, uut, "Re", "R1"), ExecutionState::failed);
+        EXPECT_EQ(stateOf(solution, uut, "Re", "R2"), ExecutionState::idle);
+        EXPECT_EQ(sequenceEnd(uut, "Re"), Result::Fail);
     }
-
-    // Enabled again by the operator: Lua's Enable is then harmless and R1 runs.
-    ASSERT_TRUE(m_orchestrator.setTestEnable("Re", "R1", true));
-    ASSERT_TRUE(runAndWait());
-    EXPECT_TRUE(std::filesystem::exists(m_root / "ran_r1"));
-    EXPECT_EQ(stateOf(m_orchestrator.getSolution(), 1, "Re", "R1"), ExecutionState::passed);
 }
 
 TEST_F(OrchestratorSolutionTest, EnableSettersRefusedDuringRun)
@@ -1071,7 +1063,8 @@ protected:
     }
 };
 
-TEST_F(DemoTestViewerTest, EveryStateOnItsUut)
+// Without toggles: disabled and incomplete are reached in TogglesFromCpp.
+TEST_F(DemoTestViewerTest, StatesWithoutToggles)
 {
     ASSERT_TRUE(loadDemo());
     ASSERT_EQ(m_orchestrator.getMap().uuts.size(), 3u);
@@ -1099,17 +1092,12 @@ TEST_F(DemoTestViewerTest, EveryStateOnItsUut)
       {"Communication", "Transfer", {passed, skipped, passed}},
       {"Communication", "Link", {passed, passed, failed}},
       {"Communication", "Report", {passed, passed, idle}},
-      // Extended disabled from Lua: the sequence is incomplete.
-      {"Optional", "", {incomplete, incomplete, incomplete}},
-      {"Optional", "Basic", {passed, passed, passed}},
-      {"Optional", "Extended", {disabled, disabled, disabled}},
     });
     using enum Result;
     expectSequenceEnds({
       {"Measurements", {Pass, Fail, Pass}},
       {"Calibration", {Pass, Skipped, Pass}},
       {"Communication", {Pass, Fail, Fail}},
-      {"Optional", {Incomplete, Incomplete, Incomplete}},
     });
 }
 
@@ -1135,7 +1123,6 @@ TEST_F(DemoTestViewerTest, TogglesFromCpp)
       {"Communication", "", {passed, failed, failed}},
       {"Communication", "Handshake", {passed, failed, passed}},
       {"Communication", "Report", {passed, passed, idle}},
-      {"Optional", "Extended", {disabled, disabled, disabled}},
     });
     using enum Result;
     expectSequenceEnds({

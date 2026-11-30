@@ -252,8 +252,7 @@ private:
 
     /// Start of a run: states back to idle (or disabled), disabled UUTs disabled everywhere.
     void resetRunStates();
-    /// Write the run's disabled scopes into a validation or execution state's operator selection, which Lua's
-    /// Orchestrator.Enable can't override.
+    /// Write the run's disabled scopes into a validation or execution state's operator selection.
     void pushSelection(sol::state_view lua) const;
     bool runStageGenerate(bool regenerate = false);
     bool runStageVerify(sol::state_view team);

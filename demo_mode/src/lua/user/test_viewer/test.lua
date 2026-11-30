@@ -4,7 +4,7 @@
 --- UUT 1 passes everything it runs, UUT 2 fails a measurement and a handshake, UUT 3 aborts at the link check,
 --- in the last sequence.
 --- Every test pauses when executing (Context.values.gui.pace ms, 400 by default) so progress can be followed.
---- Toggle sequences and tests in the Test Viewer (F6) between runs: they are skipped and shown disabled.
+--- Toggle sequences and tests in the Test Viewer (F6) between runs: they end disabled.
 
 local function Pace()
     if Context.info.stage ~= Stage.execution then return end
@@ -86,12 +86,4 @@ Sequence("Communication", function()
         Requires(Test("Link"):ToPass())
         Pace()
     end)
-end)
-
--- Disables one of its own tests from Lua. A test-level Disable needs the test registered: tests are registered
--- when their sequence's body runs, so it is done here, after the Test() calls.
-Sequence("Optional", function()
-    Test("Basic", function() Pace() end)
-    Test("Extended", function() Pace() end)
-    if Context.info.stage == Stage.execution then Orchestrator.Disable("Optional", "Extended") end
 end)

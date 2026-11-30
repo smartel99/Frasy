@@ -19,6 +19,5 @@ return function(directory)
         Log.D("Loading " .. file)
         require(file)
     end
-    Context.orchestrator.enable_list = {}
     Context.orchestrator.selection = {}
 end

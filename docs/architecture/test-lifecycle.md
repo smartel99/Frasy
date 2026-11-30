@@ -304,28 +304,24 @@ m_orchestrator.setTestEnable("Power On", "Check Voltage", false);
 - Only disabled entries are written: with nothing disabled, Lua sees an empty selection.
 - Disabled scopes are shown `disabled` from the start of the run, and Lua skips them with reason "Disabled".
 
-In Lua, `Orchestrator.Enable(sequence[, test])` / `Orchestrator.Disable(sequence[, test])` change the product's
-own list (`enable_list`) during a run. A scope runs only if both the operator's selection and that list enable it:
-Lua can disable more, but **the operator wins**. `Enable` on a scope the operator disabled leaves it disabled and
-logs a warning.
+Only the operator enables and disables scopes, so a run disables the same scopes on every UUT. Scripts can't:
+`Orchestrator.Enable` / `Orchestrator.Disable` were removed and raise an error saying so. A script that must not
+run a scope on some UUTs uses a requirement instead (`Requires(...)`, see
+[Requirements](../lua-reference/requirements.md)): the scope is then `skipped`.
 
 ```lua
--- enable_list = { [sequence] = { enabled = boolean, tests = { [test] = { enabled = boolean } } } }
-Orchestrator.Disable("Power On")                       -- keeps the flags of its tests
-Orchestrator.Disable("Power On", "Check Voltage")
+-- Context.orchestrator.selection, written by the host and read-only for scripts:
+-- { [sequence] = { enabled = boolean, tests = { [test] = { enabled = boolean } } } }
 ```
 
-- A missing sequence or test entry is enabled.
-- Products go through `Enable` / `Disable`: the shape of `enable_list` is internal and may change.
-- A test-level call needs the test to be registered: tests are registered when their sequence's body runs, so
-  call it from that body (after its `Test()` calls) or later. Otherwise it raises `BadScope`.
+- A missing sequence or test entry is enabled. A disabled sequence disables its tests, whatever their entries.
 
 A disabled scope's result is `disabled`, and the sequence holding a disabled test is `incomplete`
 (see [Scope Results](#scope-results)).
 
 The `test_viewer` demo product (`demo_mode/src/lua/user/test_viewer/`) reaches every execution state but
-`waiting` and `error` on its 3 UUTs, disables a test from Lua, and is meant to be toggled from the Test Viewer
-(++f6++) between runs. Each test pauses `Context.values.gui.pace` milliseconds (400 by default) so progress
+`waiting` and `error` on its 3 UUTs: `disabled` and `incomplete` once toggled from the Test Viewer (++f6++)
+between runs. Each test pauses `Context.values.gui.pace` milliseconds (400 by default) so progress
 can be followed.
 
 ---
