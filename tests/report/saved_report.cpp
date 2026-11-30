@@ -74,7 +74,7 @@ TEST_F(SavedReportTest, EveryScopeResultRoundTrips)
             { name = 'NotApplicable', func = function() error(UnmetRequirement('no')) end,
               tests = { { name = 'T1' } } },
         })
-        Orchestrator.Disable('Partial', 'Off')
+        Deselect('Partial', 'Off')
     )");
     ASSERT_TRUE(runSection()) << lastError;
     const auto         report = compileAndLoad();
@@ -135,16 +135,16 @@ INSTANTIATE_TEST_SUITE_P(
     "Define({ { name = 'S', tests = { { name = 'T1' }, { name = 'T2' } } } })",
     "Define({ { name = 'S', tests = { { name = 'T1' }, { name = 'T2', func = Fail } } } })",
     "Define({ { name = 'S', tests = { { name = 'T1' }, { name = 'T2' } } } }); "
-    "Orchestrator.Disable('S', 'T1')",
+    "Deselect('S', 'T1')",
     "Define({ { name = 'S', tests = { { name = 'T1' }, { name = 'T2', func = Fail } } }, "
     "{ name = 'B', tests = { { name = 'T1' } } } }); "
-    "Orchestrator.Disable('S', 'T1')",
+    "Deselect('S', 'T1')",
     "Define({ { name = 'S', tests = { { name = 'T1' } } }, { name = 'B', tests = { { name = 'T1' } } } }); "
-    "Orchestrator.Disable('B')",
+    "Deselect('B')",
     "Define({ { name = 'S', func = function() error(UnmetRequirement('no')) end, tests = { { name = 'T1' } } } })",
     // T2 never runs: section 2 is not run.
     "Define({ { name = 'S', tests = { { name = 'T1' }, { name = 'T2', section = 2 } } } }); "
-    "Orchestrator.Disable('S', 'T1')"));
+    "Deselect('S', 'T1')"));
 
 TEST_F(SavedReportTest, FailWithDisabledTest_IsIncompleteWithFailure)
 {
@@ -152,7 +152,7 @@ TEST_F(SavedReportTest, FailWithDisabledTest_IsIncompleteWithFailure)
         { name = 'A', tests = { { name = 'T1', func = Fail } } },
         { name = 'B', tests = { { name = 'T1' }, { name = 'T2' } } },
     }))");
-    lua.script("Orchestrator.Disable('B', 'T1')");
+    lua.script("Deselect('B', 'T1')");
     ASSERT_TRUE(runSection()) << lastError;
     const auto         report = compileAndLoad();
     const ResultReader reader(report);
@@ -165,7 +165,7 @@ TEST_F(SavedReportTest, FailWithDisabledTest_IsIncompleteWithFailure)
 TEST_F(SavedReportTest, DisabledTestOnly_IsIncompleteWithoutFailure)
 {
     lua.script("Define({ { name = 'A', tests = { { name = 'T1' }, { name = 'T2' } } } })");
-    lua.script("Orchestrator.Disable('A', 'T1')");
+    lua.script("Deselect('A', 'T1')");
     ASSERT_TRUE(runSection()) << lastError;
     const auto         report = compileAndLoad();
     const ResultReader reader(report);
@@ -178,7 +178,7 @@ TEST_F(SavedReportTest, DisabledTestOnly_IsIncompleteWithoutFailure)
 TEST_F(SavedReportTest, DisabledAndFailingTestInSameSequence_IsIncompleteWithFailure)
 {
     lua.script("Define({ { name = 'A', tests = { { name = 'T1' }, { name = 'T2', func = Fail } } } })");
-    lua.script("Orchestrator.Disable('A', 'T1')");
+    lua.script("Deselect('A', 'T1')");
     ASSERT_TRUE(runSection()) << lastError;
     const auto         report = compileAndLoad();
     const ResultReader reader(report);
@@ -193,7 +193,7 @@ TEST_F(SavedReportTest, ErrorInLaterSectionWithDisabledTest_IsIncompleteWithFail
     lua.script(
       "Define({ { name = 'S', tests = { { name = 'T1' }, { name = 'T2', section = 2, "
       "func = function() error('boom') end }, { name = 'T3' } } } })");
-    lua.script("Orchestrator.Disable('S', 'T1')");
+    lua.script("Deselect('S', 'T1')");
     ASSERT_TRUE(runSection(1)) << lastError;
     EXPECT_FALSE(runSection(2));
     const auto         report = compileAndLoad();
