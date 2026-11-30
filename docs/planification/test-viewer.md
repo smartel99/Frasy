@@ -248,6 +248,18 @@ Edges recorded at generation (which runs every body once):
 Ordering requirements, `ToPass`, `ToFail` and `ToBeComplete` need no edge: after 6c.1, disabling their target
 breaks nothing.
 
+**6c.0 — Only the operator disables (breaking, agreed)**
+
+Lua's `Orchestrator.Enable` / `Disable` (public since the first Lua framework) let a script disable a scope on some
+UUTs only, which breaks teams (`Team.Sync` mismatches, a sequence disabled on one UUT never syncs its tests) and
+every rule below. Removed:
+
+- `Enable` / `Disable` stay as stubs raising "were removed", so a product still calling them fails with a reason
+  instead of `attempt to call a nil value`. `enable_list` is gone; `IsScopeEnabled` reads only the selection.
+- With it go the operator-wins warning and its tests, and the demo's `Optional` sequence. Tests that disabled
+  through `Orchestrator.Disable` write the selection as the host does (`Deselect()` in the fixture).
+- Scripts skip a scope with a requirement instead (`skipped`).
+
 **6c.1 — Requirements on a disabled scope (Lua)**
 
 - At execution, on a disabled target: `ToPass` and `ToBeComplete` are met, so dependents run; `ToFail` is unmet
@@ -255,11 +267,11 @@ breaks nothing.
   passed.
 - `HasPassed` / `HasFailed` keep the real result (as PR38 states); the disabled scope stays disabled in logs and
   reports, and the board is `incomplete`.
-- `Team.Sync` sends a disabled result as neutral (pass status): a test Lua disables on some UUTs only doesn't fail
-  it on their teammates. Changes PR38's choice. The operator's selection is the same on every UUT.
+- `Team.Sync` is unchanged: after 6c.0 a scope is disabled on every UUT or none, so teammates send the same status
+  for it.
 - PR38's `ExecutionTest.RequirementOnDisabledTest_SkipsDependent` changes on purpose.
-- Tests (every requirement kind on a disabled test and sequence, skipped vs disabled, team sync), `requirements.md`,
-  demo: a dependent of `Optional/Extended` that now runs.
+- Tests (every requirement kind on a disabled test and sequence, skipped vs disabled), `requirements.md`, demo: a
+  sequence requiring a toggled one still runs.
 
 **6c.2 — Recording dependencies (Lua, then C++)**
 
@@ -275,8 +287,8 @@ breaks nothing.
   value of one in the set, transitively. Computed, not stored: enabling a source again brings its readers back.
 - Used by `DisabledScopes()` (so `pushSelection()` sends it, validation included), `ResetStates()` (readers gray
   from the start of the run), and a query for 6b (e.g. `Solution::DisabledBy(scope)`, "reads Seq/T.x").
-- No runtime cascade in Lua: a `Value()` read of a disabled source (a scope Lua disabled, or a read generation
-  didn't see) raises a clear "undetected dependency on X" error instead of `NotFound`.
+- A `Value()` read of a disabled source (a read generation didn't see) raises a clear "undetected dependency on X"
+  error instead of `NotFound`.
 - Integration run with verification on, which fixes finding 1.
 
 **6c.4 — `Requires(X:ToBeEnabled())`**
@@ -287,11 +299,10 @@ breaks nothing.
 - `setSequenceEnable` / `setTestEnable` refuse to disable a must-run scope, and to enable a scope whose
   `ToBeEnabled` target is disabled (they already return `bool`): the target is enabled first. A query gives the
   reason for 6b ("required by Seq/T", "needs Seq/T enabled").
-- The must-run set is pushed with the selection; Lua `Orchestrator.Disable` on it raises.
 - Tests, `requirements.md`, demo: a mandatory test, and a test that requires another to be enabled.
 
-Public API: `ToBeEnabled()` is new; `ToPass` / `ToBeComplete` / `ToFail` change on a disabled target; `Team.Sync`
-changes for disabled; `Orchestrator.Disable` raises on must-run scopes; setters refuse them; new queries.
+Public API: `Orchestrator.Enable` / `Disable` removed (6c.0, breaking); `ToBeEnabled()` is new; `ToPass` /
+`ToBeComplete` / `ToFail` change on a disabled target; setters refuse must-run scopes; new queries.
 
 ### Phase 6b — Test Selection window
 
@@ -361,8 +372,6 @@ preconditions). It is Debug only (other configurations verify the `lua/user` has
   regenerated since the headless and MCP commits; regenerated in its own commit, which fixes nothing at runtime.
 - `scripts/Windows/generate_hashes.bat` (a Frasy build step) assumes Frasy is a product's submodule
   (`../../src/lua/user`); building from this repository prints "The system cannot find the path specified".
-- `BadScope("S: %s, T: %s", ...)` in `Orchestrator.Enable/Disable` doesn't format its arguments: the error shows
-  the literal `S: %s, T: %s`.
 - When one UUT's run fails (abort, Lua error), `runSections()` stops before the next section for every UUT
   (`hasAnyUutCrashed()`): the other UUTs' later sequences are never run and end as `error` / empty in the viewer.
   Possibly intended for teams and sync barriers, but surprising with independent UUTs.
