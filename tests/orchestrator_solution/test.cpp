@@ -205,6 +205,34 @@ Sequence("Check", function()
 end)
 )";
 
+// Cascade: "Check" requires "Cal" to pass and reads its "Ref" value.
+constexpr auto s_productCascade = R"(
+Sequence("Cal", function()
+    Test("Ref", function() Expect(5, "ref"):ToBeEqual(5):ExportAs("ref") end)
+    Test("Gain", function() end)
+end)
+Sequence("Check", function()
+    Requires(Sequence("Cal"):ToPass())
+    Test("Use", function() Expect(Sequence("Cal"):Test("Ref"):Value("ref"), "same"):ToBeEqual(5) end)
+    Test("Other", function() end)
+end)
+Sequence("After", function()
+    Test("Last", function() end)
+end)
+)";
+
+// Undetected: "Late" reads "Src"'s value only after generation, which therefore records no dependency.
+constexpr auto s_productUndetected = R"(
+Sequence("Src", function()
+    Test("Ref", function() Expect(5, "ref"):ToBeEqual(5):ExportAs("ref") end)
+end)
+Sequence("Use", function()
+    Test("Late", function()
+        if Context.info.stage ~= Stage.generation then Sequence("Src"):Test("Ref"):Value("ref") end
+    end)
+end)
+)";
+
 const std::vector<std::pair<std::string, const char*>> s_products = {
   {"a", s_productA},
   {"b", s_productB},
@@ -218,6 +246,8 @@ const std::vector<std::pair<std::string, const char*>> s_products = {
   {"split_abort", s_productSplitAbort},
   {"removed", s_productRemoved},
   {"values", s_productValues},
+  {"cascade", s_productCascade},
+  {"undetected", s_productUndetected},
 };
 }    // namespace
 
@@ -334,12 +364,12 @@ if exists("broken") then error("Broken on purpose") end
         return true;
     }
 
-    /// Run the loaded product on every UUT, without verification. Doesn't wait.
-    void run() { m_orchestrator.runSolution("operator", m_serials, false, true); }
+    /// Run the loaded product on every UUT, without verification by default. Doesn't wait.
+    void run(bool verify = false) { m_orchestrator.runSolution("operator", m_serials, false, !verify); }
 
-    [[nodiscard]] bool runAndWait()
+    [[nodiscard]] bool runAndWait(bool verify = false)
     {
-        run();
+        run(verify);
         return waitRun();
     }
 
@@ -1005,6 +1035,58 @@ TEST_F(OrchestratorSolutionTest, RunFailsOnRemovedDisable)
     }
 }
 
+// A deselected value source disables its reader, which a ToPass on the source alone would let run.
+TEST_F(OrchestratorSolutionTest, DisabledValueSourceDisablesReader)
+{
+    using Frasy::Models::Dependency;
+    for (const bool verify : {false, true}) {
+        SCOPED_TRACE(verify ? "with verification" : "without verification");
+        recordEvents();
+        ASSERT_TRUE(load("cascade"));
+        generateAndWait();
+        ASSERT_TRUE(m_orchestrator.setTestEnable("Cal", "Ref", false));
+        ASSERT_TRUE(runAndWait(verify));
+
+        const Solution solution = m_orchestrator.getSolution();
+        EXPECT_EQ(solution.DisabledBy("Check", "Use"),
+                  (Dependency {"Check", "Use", "Cal", "Ref", Dependency::Kind::value, "ref"}));
+        for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
+            SCOPED_TRACE(std::format("UUT {}", uut));
+            EXPECT_EQ(stateOf(solution, uut, "Cal", "Ref"), ExecutionState::disabled);
+            EXPECT_EQ(stateOf(solution, uut, "Check", "Use"), ExecutionState::disabled);
+            EXPECT_EQ(stateOf(solution, uut, "Check", "Other"), ExecutionState::passed);
+            EXPECT_EQ(stateOf(solution, uut, "After", "Last"), ExecutionState::passed);
+            EXPECT_EQ(sequenceEnd(uut, "Check"), Result::Incomplete);
+            EXPECT_EQ(m_orchestrator.getUutState(uut), Frasy::UutState::IncompletePassed);
+        }
+        ASSERT_TRUE(m_orchestrator.setTestEnable("Cal", "Ref", true));
+        std::lock_guard lock(m_eventsMutex);
+        m_events.clear();
+    }
+}
+
+// An undetected read of a disabled scope fails validation, so no UUT executes; without it, it fails the reader.
+TEST_F(OrchestratorSolutionTest, UndetectedDependency)
+{
+    ASSERT_TRUE(load("undetected"));
+    generateAndWait();
+    ASSERT_TRUE(m_orchestrator.getSolution().dependencies.empty());
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Src", "Ref", false));
+
+    ASSERT_TRUE(runAndWait(true));
+    for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
+        SCOPED_TRACE(std::format("UUT {}", uut));
+        EXPECT_EQ(m_orchestrator.getUutState(uut), Frasy::UutState::Error);
+        EXPECT_EQ(stateOf(m_orchestrator.getSolution(), uut, "Use", "Late"), ExecutionState::idle);
+    }
+
+    ASSERT_TRUE(runAndWait(false));
+    for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
+        SCOPED_TRACE(std::format("UUT {}", uut));
+        EXPECT_EQ(stateOf(m_orchestrator.getSolution(), uut, "Use", "Late"), ExecutionState::failed);
+    }
+}
+
 TEST_F(OrchestratorSolutionTest, EnableSettersRefusedDuringRun)
 {
     ASSERT_TRUE(load("live"));
@@ -1153,6 +1235,29 @@ TEST_F(DemoTestViewerTest, TogglesFromCpp)
     expectSequenceEnds({
       {"Measurements", {Incomplete, Fail, Incomplete}},
       {"Calibration", {Disabled, Disabled, Disabled}},
+    });
+}
+
+// Gain reads Voltage's value: toggling Voltage off disables Gain from the start, on every UUT.
+TEST_F(DemoTestViewerTest, ToggledValueSourceDisablesReader)
+{
+    ASSERT_TRUE(loadDemo());
+    generateAndWait();
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Measurements", "Voltage", false));
+    ASSERT_TRUE(runAndWait());
+
+    using enum ExecutionState;
+    expectStates({
+      {"Measurements", "", {incomplete, failed, incomplete}},
+      {"Measurements", "Voltage", {disabled, disabled, disabled}},
+      {"Calibration", "", {incomplete, skipped, incomplete}},
+      {"Calibration", "Offset", {passed, skipped, passed}},
+      {"Calibration", "Gain", {disabled, disabled, disabled}},
+    });
+    using enum Result;
+    expectSequenceEnds({
+      {"Measurements", {Incomplete, Fail, Incomplete}},
+      {"Calibration", {Incomplete, Skipped, Incomplete}},
     });
 }
 
