@@ -1,6 +1,7 @@
 #include "execution_fixture.h"
 
 #include <gtest/gtest.h>
+#include <string>
 
 // =============================================================================
 // RunSequence / RunTest — results set during execution
@@ -440,4 +441,100 @@ Define({ { name = 'S', tests = {
     ASSERT_TRUE(runSection()) << lastError;
     EXPECT_EQ(result("S", "T1"), "skipped");
     EXPECT_EQ(reason("S", "T1"), "UnmetRequirement: requirement at product/test.lua:3");
+}
+
+// =============================================================================
+// Value read of a disabled scope: the host disables the readers generation saw, any other read is reported
+// =============================================================================
+
+namespace {
+// T1 exports "v"; T2 reads it.
+constexpr auto s_valueReader = R"(Define({ { name = 'S', tests = {
+    { name = 'T1', func = function() Orchestrator.SetValue(Orchestrator.GetScope(), 'v', 5) end },
+    { name = 'T2', func = function() got = Sequence('S'):Test('T1'):Value(name or 'v') end },
+} } }))";
+}    // namespace
+
+TEST_F(ExecutionTest, ValueOfDisabledTest_UndetectedDependency)
+{
+    lua.script(s_valueReader);
+    lua.script("Deselect('S', 'T1')");
+    EXPECT_FALSE(runSection());
+    EXPECT_EQ(result("S", "T2"), "fail");
+    EXPECT_NE(reason("S", "T2").find("Undetected dependency: test \"T2\" of sequence \"S\" reads \"v\" of test \"T1\" "
+                                     "of sequence \"S\", which is disabled"),
+              std::string::npos)
+      << reason("S", "T2");
+}
+
+TEST_F(ExecutionTest, ValueOfTestInDisabledSequence_UndetectedDependency)
+{
+    lua.script(R"(Define({
+        { name = 'Src', tests = {
+            { name = 'T1', func = function() Orchestrator.SetValue(Orchestrator.GetScope(), 'v', 5) end },
+        } },
+        { name = 'R', tests = { { name = 'Use', func = function() Sequence('Src'):Test('T1'):Value('v') end } } },
+    }))");
+    lua.script("Deselect('Src')");
+    EXPECT_FALSE(runSection());
+    EXPECT_NE(reason("R", "Use").find("Undetected dependency"), std::string::npos) << reason("R", "Use");
+}
+
+TEST_F(ExecutionTest, SequenceBodyReadsDisabledTest_UndetectedDependency)
+{
+    lua.script(R"(Define({
+        { name = 'Src', tests = {
+            { name = 'T1', func = function() Orchestrator.SetValue(Orchestrator.GetScope(), 'v', 5) end },
+            { name = 'T2' },
+        } },
+        { name = 'R', func = function() Sequence('Src'):Test('T1'):Value('v') end, tests = { { name = 'Use' } } },
+    }))");
+    lua.script("Deselect('Src', 'T1')");
+    EXPECT_FALSE(runSection());
+    EXPECT_EQ(result("R"), "fail");
+    EXPECT_EQ(reason("R").find("Undetected dependency: sequence \"R\" reads \"v\" of test \"T1\" of sequence \"Src\""),
+              0u)
+      << reason("R");
+}
+
+TEST_F(ExecutionTest, ValueOfEnabledTest_Read)
+{
+    lua.script(s_valueReader);
+    ASSERT_TRUE(runSection()) << lastError;
+    EXPECT_EQ(result("S", "T2"), "pass");
+    EXPECT_EQ(lua["got"].get<int>(), 5);
+}
+
+TEST_F(ExecutionTest, MissingValue_StillNotFound)
+{
+    lua.script("name = 'nope'");
+    lua.script(s_valueReader);
+    EXPECT_FALSE(runSection());
+    EXPECT_NE(reason("S", "T2").find("NotFound"), std::string::npos) << reason("S", "T2");
+    EXPECT_EQ(reason("S", "T2").find("Undetected"), std::string::npos);
+}
+
+TEST_F(OrchestratorTestFixture, ValueOfDisabledTest_OnlyReportedAfterGeneration)
+{
+    createTest("S", "T1");
+    createTest("S", "T2", true);
+    lua.script(R"(
+        local Scope = require('lua/core/framework/scope')
+        Orchestrator.SetValue(Scope:New('S', 'T1'), 'v', 5)
+        Deselect('S', 'T1')
+        function Read()
+            local ok, err = pcall(Orchestrator.GetValue, Scope:New('S', 'T1'), 'v')
+            if ok then return 'read ' .. tostring(err) end
+            return err.what
+        end
+    )");
+    EXPECT_EQ(lua.script("return Read()").get<std::string>(), "read 5");
+    for (const char* stage : {"validation", "execution"}) {
+        SCOPED_TRACE(stage);
+        setStage(stage);
+        EXPECT_NE(lua.script("return Read()").get<std::string>().find("Undetected dependency"), std::string::npos);
+    }
+    // Outside any scope.
+    lua.script("Context.orchestrator.scope = nil");
+    EXPECT_EQ(lua.script("return Read()").get<std::string>().find("Undetected dependency: a script reads \"v\""), 0u);
 }

@@ -15,20 +15,13 @@
 
 local RuntimeRequirement = require("lua/core/framework/runtime_requirement")
 local ScopeResult        = require("lua/core/framework/scope_result")
+local Describe           = require("lua/core/framework/scope").Describe
 
 --- @class ScopeRequirement
 --- @field orchestrator Orchestrator
 --- @field scope Scope
 local ScopeRequirement   = {}
 ScopeRequirement.__index = ScopeRequirement
-
---- The scope as written in skip reasons: `Sequence "S"` or `Test "T" of sequence "S"`.
----@param scope Scope
----@return string
-local function Describe(scope)
-    if scope.test == nil then return string.format('Sequence "%s"', tostring(scope.sequence)) end
-    return string.format('Test "%s" of sequence "%s"', tostring(scope.test), tostring(scope.sequence))
-end
 
 function ScopeRequirement:New(orchestrator, scope)
     return setmetatable({ orchestrator = orchestrator, scope = scope }, ScopeRequirement)

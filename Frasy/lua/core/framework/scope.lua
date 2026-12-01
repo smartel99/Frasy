@@ -24,6 +24,14 @@ function Scope:New(sequence, test)
     return setmetatable({sequence = sequence, test = test}, Scope)
 end
 
+--- The scope as written in messages: `Sequence "S"` or `Test "T" of sequence "S"`. Takes plain tables too.
+---@param scope Scope
+---@return string
+function Scope.Describe(scope)
+    if scope.test == nil then return string.format('Sequence "%s"', tostring(scope.sequence)) end
+    return string.format('Test "%s" of sequence "%s"', tostring(scope.test), tostring(scope.sequence))
+end
+
 function Scope:ToString()
     return "{S:" .. tostring(self.sequence) .. ", T: " .. tostring(self.test) ..
                "}"

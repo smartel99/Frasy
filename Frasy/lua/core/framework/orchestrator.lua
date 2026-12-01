@@ -62,8 +62,8 @@ local function KeepTraceback(err)
     return tostring(err) .. "\r\n" .. traceback
 end
 
---- Whether @p scope is enabled in the operator's selection, written by the host (read-only here):
---- { [sequence] = { enabled = boolean, tests = { [test] = { enabled = boolean } } } }.
+--- Whether @p scope is enabled in the selection, written by the host (read-only here): the operator's choice plus the
+--- readers of a disabled value. { [sequence] = { enabled = boolean, tests = { [test] = { enabled = boolean } } } }.
 --- A missing selection, sequence or test entry is enabled.
 local function IsScopeEnabled(scope)
     if not Orchestrator.HasScope(scope) then
@@ -683,7 +683,18 @@ function Orchestrator.SetValue(scope, name, value)
     Context.orchestrator.values[scope.sequence][scope.test][name] = value
 end
 
+--- Scope.Describe(), mid-sentence.
+local function Describe(scope) return (Scope.Describe(scope):gsub("^%u", string.lower)) end
+
 function Orchestrator.GetValue(scope, name)
+    -- The host disables the readers generation saw; any other read of a disabled scope is a bug of the product.
+    if Context.info.stage ~= Stage.generation and Orchestrator.HasScope(scope) and not IsScopeEnabled(scope) then
+        local reader = Orchestrator.GetScope()
+        error(GenericError(string.format(
+            "Undetected dependency: %s reads \"%s\" of %s, which is disabled. Generation didn't see this read, so "
+                .. "the reader wasn't disabled with it: make the read unconditional.",
+            reader and Describe(reader) or "a script", tostring(name), Describe(scope))))
+    end
     if not Orchestrator.HasValue(scope, name) then
         error(NotFound())
     end
