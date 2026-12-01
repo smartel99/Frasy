@@ -19,21 +19,21 @@
 #include "Brigerad/Core/Layer.h"
 #include "utils/lua/orchestrator/orchestrator.h"
 #include "utils/models/sequence.h"
+#include "utils/UutState.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 namespace Frasy {
+/// Live view of the solution on one UUT: sequences and tests in execution order, with a status bullet each.
 class TestViewer : public Brigerad::Layer {
 public:
     class Interface;
 
-private:
-    enum class ListStatus;
-
-public:
     TestViewer();
     ~TestViewer() override = default;
 
@@ -43,15 +43,23 @@ public:
     void SetInterface(Interface* interface) { m_interface = interface; }
 
 private:
-    void RenderSequence(const std::string& name, const Models::Sequence& sequence);
     void UpdateSolution();
+    void SelectUut(std::size_t uut);
+    void RenderUutSelector();
+    void RenderSequence(const std::string& name, const Models::Sequence& sequence, bool running);
+    void RenderTest(const std::string& sequence, const std::string& name, const Models::Test& test, bool running);
 
-private:
-    bool                                        m_isVisible = false;
-    std::unordered_map<std::string, ListStatus> m_listStatus;
-    Interface*                                  m_interface;
-    Models::Solution                            m_solution;    //!< Copy, refreshed when the revision changes.
-    std::uint64_t m_lastRevision = std::numeric_limits<std::uint64_t>::max();    // Forces the first copy.
+    bool             m_isVisible = false;
+    Interface*       m_interface;
+    Models::Solution m_solution;    //!< Copy, refreshed when the revision changes.
+    std::uint64_t    m_lastRevision = std::numeric_limits<std::uint64_t>::max();    // Forces the first copy.
+    std::size_t      m_uutCount     = 0;
+    std::size_t      m_uut          = 1;    //!< Selected UUT, 1-based.
+    std::string      m_banner;              //!< Empty when nothing is disabled.
+    //! Last state of each sequence on the selected UUT, to fold on changes only.
+    std::unordered_map<std::string, Models::ExecutionState> m_seenStates;
+    //! Last test seen running on the selected UUT, to scroll to it once.
+    std::pair<std::string, std::string> m_runningTest;
 };
 
 class TestViewer::Interface {
@@ -62,17 +70,14 @@ public:
     virtual Models::Solution GetSolution();
     /// Bumped on every change of the solution.
     virtual std::uint64_t GetSolutionRevision();
-    virtual void          generate();
-    virtual void          setSequenceEnable(const std::string& sequence, bool enable);
-    virtual void          setTestEnable(const std::string& sequence, const std::string& test, bool enable);
+    /// Overall state of a UUT (1-based), for the UUT selector.
+    virtual UutState GetUutState(std::size_t uut);
+    /// True while a run is in progress: enable flags can't change.
+    virtual bool IsRunning();
+    virtual void generate();
+    virtual void setSequenceEnable(const std::string& sequence, bool enable);
+    virtual void setTestEnable(const std::string& sequence, const std::string& test, bool enable);
 };
-
-enum class TestViewer::ListStatus {
-    unknown,
-    expanded,
-    folded,
-};
-
 }    // namespace Frasy
 
 
