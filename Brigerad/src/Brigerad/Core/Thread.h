@@ -77,11 +77,17 @@ bool CancelSynchronousIo(ThreadHandle_t thread);
 ThreadHandle_t GetCurrentThread();
 
 namespace _internalDoNotUse {
-bool initExceptionHandling();
+/**
+ * @brief Write crash reports to crash_report.txt. Without this call, a crash is only printed to stderr.
+ * @param showDialog Show a modal dialog on a crash, before aborting. GUI only: nobody closes it elsewhere.
+ */
+bool initExceptionHandling(bool showDialog);
 void addExceptionMessage(const std::exception& e);
 
-int  parseFilter(unsigned long code);
-void printException(const cpptrace::stacktrace& trace);
+int parseFilter(unsigned long code);
+/// The first crashing thread prints the crash to stderr (and the report file), shows the dialog if enabled, then
+/// aborts. Other crashing threads wait for that.
+[[noreturn]] void printException(const cpptrace::stacktrace& trace);
 }
 
 /**

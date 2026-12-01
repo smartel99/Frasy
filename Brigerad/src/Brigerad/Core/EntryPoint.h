@@ -46,7 +46,7 @@ int main(int argc, char** argv)
         BR_PROFILE_BEGIN_SESSION("Init", "BrigeradProfile-Startup.json");
         cpptrace::register_terminate_handler();
         cpptrace::absorb_trace_exceptions(true);
-        Brigerad::_internalDoNotUse::initExceptionHandling();
+        Brigerad::_internalDoNotUse::initExceptionHandling(!cliArgs.headless && !cliArgs.mcpServer);
         Brigerad::Log::Init(cliArgs.headless || cliArgs.mcpServer,
                             (cliArgs.headless || cliArgs.mcpServer) && !cliArgs.verbose);
 
