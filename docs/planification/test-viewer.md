@@ -277,11 +277,14 @@ every rule below. Removed:
 
 **6c.2 — Recording dependencies (Lua, then C++)**
 
-- Generation's `Value()` and `ToBeEnabled()` record `{ from, to, kind, name }`, deduplicated (generation retries a
-  test whose value isn't exported yet).
+- Generation's `Value()` records `{ from, to, kind = "value", name }` on a successful read, deduplicated
+  (generation retries a test whose value isn't exported yet). `run` edges come with `ToBeEnabled()` in 6c.4; the
+  format already carries a `kind`.
 - Exported to a separate `lua/dependencies.json`; the solution JSON is reloaded and walked by Lua, so it stays as is.
-- `Models::Solution` loads the edges, in `FromGeneration` and `ReplaceWith`.
-- Limit, documented: only calls that run at generation are seen.
+- `Models::Solution::LoadDependencies()` loads the edges into the fresh solution; `ReplaceWith` carries them.
+  `runStageGenerate` deletes both files first, so a failed write fails the generation.
+- Limit, documented: only calls that run at generation are seen. A sequence body that raises aborts generation, so a
+  `Value()` read there only works if its source generated first (pre-existing).
 
 **6c.3 — Value cascade (C++)**
 

@@ -51,6 +51,13 @@ This is exposed to Lua as `Context.info.stage`, and many SDK functions behave di
 8. Hardware I/O calls (IB `Upload`/`Download`, DAQ measurements, etc.) are no-ops — they are guarded by `if Context.info.stage ~= Stage.execution then return end` and return dummy values without touching hardware.
 9. All collected order requirements and sync points are processed by the sort algorithm.
 10. The **Solution** is produced and optionally saved to `lua/solution.json`.
+11. The dependencies between scopes are saved to `lua/dependencies.json`: every successful `X:Value(name)` read
+    records that the reading scope depends on `X`.
+
+!!! note "Dependencies"
+    Only reads that run at generation are seen: a read behind a condition that is false at generation, or one made
+    through `Orchestrator.GetValue()`, is not recorded. A scope reading its own value records nothing. A sequence
+    body that raises aborts generation, so a value read there only works if its source was generated first.
 
 ### Forward References
 
@@ -246,11 +253,14 @@ Sequences and tests are enabled by default. `state` vectors are indexed by UUT (
 
 ### Building the Solution
 
-Generation writes `lua/solution.json`, then the orchestrator builds the model in two steps:
+Generation writes `lua/solution.json` and `lua/dependencies.json`, then the orchestrator builds the model in three
+steps. Both files are deleted first, so a failed write fails the generation instead of loading the previous one.
 
 ```cpp
 // Parse; throws on invalid or malformed input, leaving the current solution untouched.
 auto fresh = Models::Solution::FromGeneration(file);
+// Edges { from, to, kind, name }; throws on an unknown kind or scope.
+fresh.LoadDependencies(dependenciesFile);
 // Keep enable flags of entries that still exist, size the per-UUT states, then replace.
 m_solution.ReplaceWith(std::move(fresh), uutCount);
 ```
