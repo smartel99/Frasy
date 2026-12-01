@@ -289,14 +289,24 @@ every rule below. Removed:
 **6c.3 — Value cascade (C++)**
 
 - Effective disabled set: the operator's flags (a disabled sequence takes its tests) plus every scope that reads a
-  value of one in the set, transitively. Computed, not stored: enabling a source again brings its readers back.
-- Used by `DisabledScopes()` (so `pushSelection()` sends it, validation included), `ResetStates()` (readers gray
-  from the start of the run), and a query for 6b (e.g. `Solution::DisabledBy(scope)`, "reads Seq/T.x").
-- A `Value()` read of a disabled source (a read generation didn't see) raises a clear "undetected dependency on X"
-  error instead of `NotFound`.
+  value of one in the set, transitively (cycles included). Computed, not stored: enabling a source again brings its
+  readers back, and the checkboxes stay the operator's. A read from a sequence body disables the sequence; a
+  sequence whose tests are all disabled by the cascade stays enabled (`incomplete`), as when the operator unticks
+  them.
+- Used by `DisabledScopes()` (so `pushSelection()` sends it, validation included) and `ResetStates()` (readers gray
+  from the start of the run). `Solution::DisabledBy(sequence, test)` gives the value dependency that disabled a
+  scope (nullopt when enabled or disabled by the operator), for 6b.
+- A read of a disabled scope that generation didn't see raises "Undetected dependency: <reader> reads <name> of
+  <source>, which is disabled ... make the read unconditional" at validation and execution, instead of `NotFound`.
+  Checked in `Orchestrator.GetValue`, so direct calls are covered too.
 - Integration run with verification on, which fixes finding 1.
 - Test: a `ToPass` dependent reading a `Value()` of a deselected source ends disabled, and the run goes on. The
   `requirements.md` caveat from 6c.1 is replaced.
+- Demo: Calibration's `Gain` reads Measurements' `Voltage` value; toggling `Voltage` off disables `Gain`.
+- An undetected read at validation fails the validation, so no UUT executes; at execution it stops that UUT.
+- For 6b, noted: `DisabledBy()` recomputes the cascade on each call, so the tree reads the causes once per solution
+  revision, not per row and frame. Later: reports only say "Disabled" for a cascaded scope; the cause could be pushed
+  with the selection and used as the reason (e.g. "reads ref of Cal/Ref").
 
 **6c.4 — `Requires(X:ToBeEnabled())`**
 

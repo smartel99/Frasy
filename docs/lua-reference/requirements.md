@@ -169,9 +169,12 @@ The scope runs only if the referenced scope passed. A `disabled` scope counts as
 does a sequence that is `incomplete` because some of its tests are disabled: disabling a scope
 doesn't skip its dependents. A `fail` or `skipped` scope doesn't count as passed.
 
-!!! warning "Reading a value of a disabled scope"
-    A disabled scope produces no values. A dependent that reads one with `:Value()` fails with
-    `NotFound`, which stops the run of that UUT.
+!!! note "Reading a value of a disabled scope"
+    A disabled scope produces no values, so a scope that reads one with `:Value()` is disabled
+    with it (see [Enabling/Disabling at Runtime](../architecture/test-lifecycle.md#enablingdisabling-at-runtime)).
+    Only reads made at generation are seen: a read generation didn't see raises an
+    "Undetected dependency" error. At validation it stops the whole run before any UUT executes; at
+    execution it stops the run of that UUT.
 
 ```lua
 Sequence("Functional", function()
@@ -328,7 +331,7 @@ end)
 Sequence("Verification", function()
     Requires(Sequence("Calibration"):ToPass())
 
-    -- If "Measure Reference" is disabled, this read fails (see :ToPass()).
+    -- If "Measure Reference" is disabled, so is this test (see :ToPass()).
     Test("Compare to Reference", function()
         local ref = Sequence("Calibration"):Test("Measure Reference"):Value("ref_value")
         local measured = readVoltage()

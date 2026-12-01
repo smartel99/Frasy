@@ -37,7 +37,8 @@ with color coding matching the UUT status icons.
 Before starting a run, operators will be able to toggle individual sequences and tests on or
 off by clicking checkboxes in the tree. Disabled items don't run: their result is `disabled`, and
 a sequence with a disabled test is `incomplete` rather than passed (see
-[Scope Results](../architecture/test-lifecycle.md#scope-results)).
+[Scope Results](../architecture/test-lifecycle.md#scope-results)). A test that reads a value of a
+disabled one is disabled with it, and shown `disabled` from the start of the run.
 
 This is useful for:
 

@@ -317,6 +317,13 @@ m_orchestrator.setTestEnable("Power On", "Check Voltage", false);
   until it ends.
 - Only disabled entries are written: with nothing disabled, Lua sees an empty selection.
 - Disabled scopes are shown `disabled` from the start of the run, and Lua skips them with reason "Disabled".
+- A scope that reads a value of a disabled scope (an edge of `lua/dependencies.json`) is disabled too, transitively:
+  a test reading it disables the test, a sequence body reading it disables the sequence. The operator's checkboxes
+  don't change, so enabling the source again brings its readers back. `Models::Solution::DisabledBy()` gives the
+  value dependency that disabled a scope; a test with no cause of its own answers for its sequence.
+- A `Value()` read of a disabled scope that generation didn't see (behind a condition false at generation) raises
+  "Undetected dependency: ... make the read unconditional". At validation it fails the validation, so no UUT
+  executes (they all end in error); at execution, it stops the run of that UUT.
 
 Only the operator enables and disables scopes, so a run disables the same scopes on every UUT. Scripts can't:
 `Orchestrator.Enable` / `Orchestrator.Disable` were removed and raise an error saying so. A script that must not
@@ -335,7 +342,7 @@ A disabled scope's result is `disabled`, and the sequence holding a disabled tes
 
 The `test_viewer` demo product (`demo_mode/src/lua/user/test_viewer/`) reaches every execution state but
 `waiting` and `error` on its 3 UUTs: `disabled` and `incomplete` once toggled from the Test Viewer (++f6++)
-between runs. Each test pauses `Context.values.gui.pace` milliseconds (400 by default) so progress
+between runs. Calibration's `Gain` reads Measurements' `Voltage` value: toggling `Voltage` off disables `Gain` too. Each test pauses `Context.values.gui.pace` milliseconds (400 by default) so progress
 can be followed.
 
 ---
