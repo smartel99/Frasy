@@ -246,7 +246,7 @@ Edges recorded at generation (which runs every body once):
 - `value` (D → X): D read one of X's values with `X:Value(name)`.
 
 Ordering requirements, `ToPass`, `ToFail` and `ToBeComplete` need no edge: after 6c.1, disabling their target
-breaks nothing.
+only changes whether the dependent runs. A dependent that also reads a value of its target has a `value` edge (6c.3).
 
 **6c.0 — Only the operator disables (breaking, agreed)**
 
@@ -272,6 +272,8 @@ every rule below. Removed:
 - PR38's `ExecutionTest.RequirementOnDisabledTest_SkipsDependent` changes on purpose.
 - Tests (every requirement kind on a disabled test and sequence, skipped vs disabled), `requirements.md`, demo: a
   sequence requiring a toggled one still runs.
+- Merged together with 6c.3, never alone: until then, a `ToPass` dependent that reads a `Value()` of a disabled
+  target runs and aborts the UUT's run with `NotFound` (it used to be skipped). `requirements.md` says so until 6c.3.
 
 **6c.2 — Recording dependencies (Lua, then C++)**
 
@@ -290,6 +292,8 @@ every rule below. Removed:
 - A `Value()` read of a disabled source (a read generation didn't see) raises a clear "undetected dependency on X"
   error instead of `NotFound`.
 - Integration run with verification on, which fixes finding 1.
+- Test: a `ToPass` dependent reading a `Value()` of a deselected source ends disabled, and the run goes on. The
+  `requirements.md` caveat from 6c.1 is replaced.
 
 **6c.4 — `Requires(X:ToBeEnabled())`**
 
