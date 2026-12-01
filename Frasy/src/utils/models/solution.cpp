@@ -22,6 +22,8 @@
 
 #include <format>
 #include <fstream>
+#include <map>
+#include <optional>
 #include <stdexcept>
 #include <tuple>
 
@@ -143,12 +145,45 @@ void Solution::CopyEnableStates(const Solution& other)
     }
 }
 
+namespace {
+using ScopeKey = std::pair<std::string, std::string>;    //!< Test empty for a sequence.
+
+/// Disabled scopes with their cause: nullopt for the operator's flags, else the value dependency that disabled it.
+std::map<ScopeKey, std::optional<Dependency>> DisabledWithCause(const Solution& solution)
+{
+    std::map<ScopeKey, std::optional<Dependency>> off;
+    for (const auto& [sName, sequence] : solution.sequences) {
+        if (!sequence.enabled) { off.emplace(ScopeKey {sName, ""}, std::nullopt); }
+        for (const auto& [tName, test] : sequence.tests) {
+            if (!test.enabled) { off.emplace(ScopeKey {sName, tName}, std::nullopt); }
+        }
+    }
+    const auto isOff = [&off](const std::string& sequence, const std::string& test) {
+        return off.contains({sequence, test}) || (!test.empty() && off.contains({sequence, ""}));
+    };
+    // Until nothing changes: a reader can be read in turn, cycles included.
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const auto& d : solution.dependencies) {
+            if (d.kind != Dependency::Kind::value) { continue; }
+            if (isOff(d.toSequence, d.toTest) && !isOff(d.fromSequence, d.fromTest)) {
+                off.emplace(ScopeKey {d.fromSequence, d.fromTest}, d);
+                changed = true;
+            }
+        }
+    }
+    return off;
+}
+}    // namespace
+
 void Solution::ResetStates(std::size_t uutCount)
 {
+    const auto off = DisabledWithCause(*this);
     for (auto& [sName, sequence] : sequences) {
-        sequence.state.assign(uutCount + 1, sequence.enabled ? idle : disabled);
+        const bool sOff = off.contains({sName, ""});
+        sequence.state.assign(uutCount + 1, sOff ? disabled : idle);
         for (auto& [tName, test] : sequence.tests) {
-            test.state.assign(uutCount + 1, sequence.enabled && test.enabled ? idle : disabled);
+            test.state.assign(uutCount + 1, sOff || off.contains({sName, tName}) ? disabled : idle);
         }
     }
 }
@@ -248,15 +283,25 @@ void Solution::SetTestEnable(const std::string& sequence, const std::string& tes
 
 std::vector<DisabledScope> Solution::DisabledScopes() const
 {
+    const auto                 off = DisabledWithCause(*this);
     std::vector<DisabledScope> result;
     for (const auto& sName : sequenceOrder) {
-        const auto&   sequence = sequences.at(sName);
-        DisabledScope scope {.sequence = sName, .enabled = sequence.enabled};
-        for (const auto& tName : sequence.testOrder) {
-            if (!sequence.tests.at(tName).enabled) { scope.disabledTests.push_back(tName); }
+        DisabledScope scope {.sequence = sName, .enabled = !off.contains({sName, ""})};
+        for (const auto& tName : sequences.at(sName).testOrder) {
+            if (off.contains({sName, tName})) { scope.disabledTests.push_back(tName); }
         }
         if (!scope.enabled || !scope.disabledTests.empty()) { result.push_back(std::move(scope)); }
     }
     return result;
+}
+
+std::optional<Dependency> Solution::DisabledBy(const std::string& sequence, const std::string& test) const
+{
+    const auto off = DisabledWithCause(*this);
+    if (!test.empty()) {
+        if (const auto it = off.find({sequence, test}); it != off.end()) { return it->second; }
+    }
+    if (const auto it = off.find({sequence, ""}); it != off.end()) { return it->second; }
+    return std::nullopt;
 }
 }    // namespace Frasy::Models

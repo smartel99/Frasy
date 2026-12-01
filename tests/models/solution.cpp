@@ -6,6 +6,7 @@
 #include <utils/models/solution.h>
 
 #include <initializer_list>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -694,4 +695,155 @@ TEST(SolutionDisabledScopes, ReEnabledIsGone)
     solution.SetTestEnable("A", "a1", true);
     solution.SetSequenceEnable("C", true);
     EXPECT_TRUE(solution.DisabledScopes().empty());
+}
+
+// =============================================================================
+// Value cascade: readers of a disabled value are disabled too
+// =============================================================================
+
+namespace {
+/// `from` reads value "v" of `to`; an empty test is the sequence.
+Dependency Reads(const std::string& fromSequence,
+                 const std::string& fromTest,
+                 const std::string& toSequence,
+                 const std::string& toTest)
+{
+    return {fromSequence, fromTest, toSequence, toTest, Dependency::Kind::value, "v"};
+}
+
+Solution WithDependencies(std::vector<Dependency> dependencies)
+{
+    Solution solution     = FromJson(s_splitGeneration);
+    solution.dependencies = std::move(dependencies);
+    return solution;
+}
+}    // namespace
+
+TEST(SolutionValueCascade, ReaderOfDisabledTest)
+{
+    Solution solution = WithDependencies({Reads("B", "b1", "A", "a1")});
+    solution.SetTestEnable("A", "a1", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {{.sequence = "A", .enabled = true, .disabledTests = {"a1"}},
+                                           {.sequence = "B", .enabled = true, .disabledTests = {"b1"}}}));
+    EXPECT_EQ(solution.DisabledBy("B", "b1"), Reads("B", "b1", "A", "a1"));
+    // The operator's own flags and enabled scopes have no cause.
+    EXPECT_EQ(solution.DisabledBy("A", "a1"), std::nullopt);
+    EXPECT_EQ(solution.DisabledBy("B", "b2"), std::nullopt);
+    EXPECT_EQ(solution.DisabledBy("B"), std::nullopt);
+    // The checkbox stays the operator's.
+    EXPECT_TRUE(solution.sequences.at("B").tests.at("b1").enabled);
+}
+
+TEST(SolutionValueCascade, SourceInDisabledSequence)
+{
+    Solution solution = WithDependencies({Reads("B", "b1", "A", "a1")});
+    solution.SetSequenceEnable("A", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {{.sequence = "A", .enabled = false, .disabledTests = {}},
+                                           {.sequence = "B", .enabled = true, .disabledTests = {"b1"}}}));
+}
+
+TEST(SolutionValueCascade, SequenceReaderDisabledWhole)
+{
+    Solution solution = WithDependencies({Reads("C", "", "A", "a2")});
+    solution.SetTestEnable("A", "a2", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {{.sequence = "A", .enabled = true, .disabledTests = {"a2"}},
+                                           {.sequence = "C", .enabled = false, .disabledTests = {}}}));
+    EXPECT_EQ(solution.DisabledBy("C"), Reads("C", "", "A", "a2"));
+    EXPECT_EQ(solution.DisabledBy("C", "c1"), Reads("C", "", "A", "a2"));
+}
+
+TEST(SolutionValueCascade, AllTestsCascaded_SequenceStaysEnabled)
+{
+    Solution solution = WithDependencies({Reads("C", "c1", "A", "a1")});
+    solution.SetTestEnable("A", "a1", false);
+    EXPECT_EQ(solution.DisabledScopes().back(),
+              (DisabledScope {.sequence = "C", .enabled = true, .disabledTests = {"c1"}}));
+}
+
+TEST(SolutionValueCascade, Transitive)
+{
+    // Listed reader first: the cascade doesn't depend on the order of the edges.
+    Solution solution = WithDependencies({Reads("C", "c1", "B", "b1"), Reads("B", "b1", "A", "a1")});
+    solution.SetTestEnable("A", "a1", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {{.sequence = "A", .enabled = true, .disabledTests = {"a1"}},
+                                           {.sequence = "B", .enabled = true, .disabledTests = {"b1"}},
+                                           {.sequence = "C", .enabled = true, .disabledTests = {"c1"}}}));
+    EXPECT_EQ(solution.DisabledBy("C", "c1"), Reads("C", "c1", "B", "b1"));
+}
+
+TEST(SolutionValueCascade, Cycle)
+{
+    Solution solution = WithDependencies({Reads("B", "b1", "A", "a1"), Reads("A", "a1", "B", "b1")});
+    EXPECT_TRUE(solution.DisabledScopes().empty());
+    solution.SetTestEnable("A", "a1", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {{.sequence = "A", .enabled = true, .disabledTests = {"a1"}},
+                                           {.sequence = "B", .enabled = true, .disabledTests = {"b1"}}}));
+    EXPECT_EQ(solution.DisabledBy("A", "a1"), std::nullopt);
+    EXPECT_EQ(solution.DisabledBy("B", "b1"), Reads("B", "b1", "A", "a1"));
+}
+
+// A reader sequence disabled by the cascade disables its tests, and so their readers.
+TEST(SolutionValueCascade, ThroughCascadedSequence)
+{
+    Solution solution = WithDependencies({Reads("B", "b1", "C", "c1"), Reads("C", "", "A", "a1")});
+    solution.SetTestEnable("A", "a1", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {{.sequence = "A", .enabled = true, .disabledTests = {"a1"}},
+                                           {.sequence = "B", .enabled = true, .disabledTests = {"b1"}},
+                                           {.sequence = "C", .enabled = false, .disabledTests = {}}}));
+    EXPECT_EQ(solution.DisabledBy("B", "b1"), Reads("B", "b1", "C", "c1"));
+}
+
+// A test's own cause wins over its sequence's.
+TEST(SolutionValueCascade, TestCauseWinsOverSequence)
+{
+    // Operator flag on the test, cascade on its sequence.
+    Solution solution = WithDependencies({Reads("C", "", "A", "a1")});
+    solution.SetTestEnable("A", "a1", false);
+    solution.SetTestEnable("C", "c1", false);
+    EXPECT_EQ(solution.DisabledBy("C", "c1"), std::nullopt);
+    EXPECT_EQ(solution.DisabledBy("C"), Reads("C", "", "A", "a1"));
+
+    // Cascade on both: the test keeps the read that disabled it.
+    solution = WithDependencies({Reads("C", "c1", "A", "a1"), Reads("C", "", "A", "a2")});
+    solution.SetTestEnable("A", "a1", false);
+    solution.SetTestEnable("A", "a2", false);
+    EXPECT_EQ(solution.DisabledBy("C", "c1"), Reads("C", "c1", "A", "a1"));
+    EXPECT_EQ(solution.DisabledBy("C"), Reads("C", "", "A", "a2"));
+}
+
+TEST(SolutionValueCascade, ReEnablingSourceBringsReadersBack)
+{
+    Solution solution = WithDependencies({Reads("B", "b1", "A", "a1"), Reads("C", "", "B", "b1")});
+    solution.SetTestEnable("A", "a1", false);
+    ASSERT_EQ(solution.DisabledScopes().size(), 3u);
+    solution.SetTestEnable("A", "a1", true);
+    EXPECT_TRUE(solution.DisabledScopes().empty());
+    EXPECT_EQ(solution.DisabledBy("C"), std::nullopt);
+}
+
+TEST(SolutionValueCascade, OperatorFlagWinsTheCause)
+{
+    Solution solution = WithDependencies({Reads("B", "b1", "A", "a1")});
+    solution.SetTestEnable("A", "a1", false);
+    solution.SetTestEnable("B", "b1", false);
+    EXPECT_EQ(solution.DisabledBy("B", "b1"), std::nullopt);
+}
+
+TEST(SolutionValueCascade, ResetStatesGraysReaders)
+{
+    Solution solution = WithDependencies({Reads("B", "b1", "A", "a1"), Reads("C", "", "A", "a1")});
+    solution.SetTestEnable("A", "a1", false);
+    solution.ResetStates(1);
+    EXPECT_EQ(solution.sequences.at("A").tests.at("a1").state[1], ExecutionState::disabled);
+    EXPECT_EQ(solution.sequences.at("B").state[1], ExecutionState::idle);
+    EXPECT_EQ(solution.sequences.at("B").tests.at("b1").state[1], ExecutionState::disabled);
+    EXPECT_EQ(solution.sequences.at("B").tests.at("b2").state[1], ExecutionState::idle);
+    EXPECT_EQ(solution.sequences.at("C").state[1], ExecutionState::disabled);
+    EXPECT_EQ(solution.sequences.at("C").tests.at("c1").state[1], ExecutionState::disabled);
 }

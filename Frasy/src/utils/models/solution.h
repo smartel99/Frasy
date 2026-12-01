@@ -20,6 +20,7 @@
 #include "utils/report/result_value.h"
 
 #include <istream>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -88,7 +89,7 @@ struct Solution {
 
     /// Copy enable flags of sequences and tests that also exist in `other`.
     void CopyEnableStates(const Solution& other);
-    /// Size every state vector to `uutCount + 1` (UUTs are 1-based), set to idle or disabled.
+    /// Size every state vector to `uutCount + 1` (UUTs are 1-based), set to idle or disabled (see DisabledScopes()).
     void ResetStates(std::size_t uutCount);
 
     /**
@@ -122,8 +123,17 @@ struct Solution {
     void SetSequenceEnable(const std::string& sequence, bool enabled);
     void SetTestEnable(const std::string& sequence, const std::string& test, bool enabled);
 
-    /// What isn't enabled, in execution order. Empty when everything is enabled.
+    /**
+     * What is disabled, in execution order: the operator's flags, then every scope that reads a value of a disabled
+     * one, transitively. A read from a sequence body disables the sequence. Empty when everything is enabled.
+     */
     [[nodiscard]] std::vector<DisabledScope> DisabledScopes() const;
+
+    /**
+     * The value dependency that disabled a scope; a test with no cause of its own answers for its sequence.
+     * nullopt when the scope is enabled, or disabled by the operator's own flags (which win over a cascade).
+     */
+    [[nodiscard]] std::optional<Dependency> DisabledBy(const std::string& sequence, const std::string& test = {}) const;
 };
 }    // namespace Frasy::Models
 
