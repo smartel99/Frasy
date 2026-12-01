@@ -60,7 +60,9 @@ constexpr auto s_dependencies = R"([
 constexpr const char* s_badDependencies[] = {
   R"([ {"from": {"sequence": "A", "test": "a2"}, )",    // Truncated.
   R"({"from": {"sequence": "A"}})",                     // Not a list.
-  R"([ {"from": {"sequence": "A"}, "to": {"sequence": "B", "test": "b1"}, "kind": "run", "name": "v"} ])",
+  R"([ {"from": {"sequence": "A"}, "to": {"sequence": "B", "test": "b1"}, "kind": "other", "name": "v"} ])",
+  R"([ {"from": {"sequence": "A"}, "to": {"sequence": "A"}, "kind": "run", "name": "v"} ])",
+  R"([ {"from": {"sequence": "A", "test": "a2"}, "to": {"sequence": "B", "test": "b1"}, "kind": "run"} ])",
   R"([ {"from": {"sequence": "A"}, "to": {"sequence": "B", "test": "b1"}, "name": "v"} ])",       // No kind.
   R"([ {"from": {"sequence": "A"}, "to": {"sequence": "B", "test": "b1"}, "kind": "value"} ])",    // No name.
   R"([ {"to": {"sequence": "B", "test": "b1"}, "kind": "value", "name": "v"} ])",                  // No from.
@@ -217,6 +219,18 @@ TEST(SolutionLoadDependencies, Loads)
     EXPECT_EQ(solution.dependencies,
               (std::vector<Dependency> {{"A", "a2", "A", "a1", Dependency::Kind::value, "v"},
                                         {"C", "", "B", "b3", Dependency::Kind::value, "w"}}));
+}
+
+TEST(SolutionLoadDependencies, LoadsRunEdges)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    LoadDependencies(solution, R"([
+        {"from": {"sequence": "A", "test": "a2"}, "to": {"sequence": "A", "test": "a2"}, "kind": "run"},
+        {"from": {"sequence": "C"}, "to": {"sequence": "C"}, "kind": "run"}
+    ])");
+    EXPECT_EQ(solution.dependencies,
+              (std::vector<Dependency> {{"A", "a2", "A", "a2", Dependency::Kind::run, ""},
+                                        {"C", "", "C", "", Dependency::Kind::run, ""}}));
 }
 
 TEST(SolutionLoadDependencies, NullOrEmptyIsNone)
@@ -846,4 +860,143 @@ TEST(SolutionValueCascade, ResetStatesGraysReaders)
     EXPECT_EQ(solution.sequences.at("B").tests.at("b2").state[1], ExecutionState::idle);
     EXPECT_EQ(solution.sequences.at("C").state[1], ExecutionState::disabled);
     EXPECT_EQ(solution.sequences.at("C").tests.at("c1").state[1], ExecutionState::disabled);
+}
+
+// The cascade follows value edges only.
+TEST(SolutionValueCascade, IgnoresRunEdges)
+{
+    Solution solution = WithDependencies({{"A", "a1", "A", "a1", Dependency::Kind::run, ""}});
+    solution.SetTestEnable("A", "a1", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {{.sequence = "A", .enabled = true, .disabledTests = {"a1"}}}));
+}
+
+// =============================================================================
+// Mandatory scopes (ToBeEnabled): they, and what they need to run, can't be disabled
+// =============================================================================
+
+namespace {
+/// A mandatory scope; an empty test is the sequence.
+Dependency Mandatory(const std::string& sequence, const std::string& test)
+{
+    return {sequence, test, sequence, test, Dependency::Kind::run, ""};
+}
+}    // namespace
+
+TEST(SolutionMandatory, Test)
+{
+    const Solution solution = WithDependencies({Mandatory("A", "a1")});
+    EXPECT_EQ(solution.RequiredBy("A", "a1"), Mandatory("A", "a1"));
+    // Its sequence holds it.
+    EXPECT_EQ(solution.RequiredBy("A"), Mandatory("A", "a1"));
+    EXPECT_EQ(solution.RequiredBy("A", "a2"), std::nullopt);
+    EXPECT_EQ(solution.RequiredBy("B"), std::nullopt);
+}
+
+TEST(SolutionMandatory, SequenceLocksItsTests)
+{
+    const Solution solution = WithDependencies({Mandatory("A", "")});
+    EXPECT_EQ(solution.RequiredBy("A"), Mandatory("A", ""));
+    for (const auto* test : {"a1", "a2", "a3"}) {
+        EXPECT_EQ(solution.RequiredBy("A", test), Mandatory("A", "")) << test;
+    }
+    EXPECT_EQ(solution.RequiredBy("C", "c1"), std::nullopt);
+}
+
+TEST(SolutionMandatory, ValueSourcesTransitively)
+{
+    const Solution solution =
+      WithDependencies({Mandatory("B", "b1"), Reads("B", "b1", "A", "a1"), Reads("A", "a1", "C", "c1")});
+    EXPECT_EQ(solution.RequiredBy("A", "a1"), Mandatory("B", "b1"));
+    EXPECT_EQ(solution.RequiredBy("C", "c1"), Mandatory("B", "b1"));
+    EXPECT_EQ(solution.RequiredBy("C"), Mandatory("B", "b1"));
+    EXPECT_EQ(solution.RequiredBy("A", "a2"), std::nullopt);
+    // A reader of a mandatory test isn't required.
+    const Solution reader = WithDependencies({Mandatory("A", "a1"), Reads("B", "b1", "A", "a1")});
+    EXPECT_EQ(reader.RequiredBy("B", "b1"), std::nullopt);
+}
+
+// Its sequence's body reads a value: that source holds the whole sequence, so the mandatory test.
+TEST(SolutionMandatory, ThroughCascadedSequence)
+{
+    Solution solution = WithDependencies({Mandatory("C", "c1"), Reads("C", "", "A", "a2")});
+    EXPECT_EQ(solution.RequiredBy("A", "a2"), Mandatory("C", "c1"));
+    solution.SetTestEnable("A", "a2", false);
+    EXPECT_EQ(solution.EnableRequired(), (Names {"A/a2"}));
+}
+
+TEST(SolutionMandatory, MandatorySequenceReaderSource)
+{
+    const Solution solution = WithDependencies({Mandatory("A", ""), Reads("A", "a2", "C", "c1")});
+    EXPECT_EQ(solution.RequiredBy("C", "c1"), Mandatory("A", ""));
+}
+
+TEST(SolutionMandatory, CycleWithMandatory)
+{
+    Solution solution =
+      WithDependencies({Mandatory("A", "a1"), Reads("A", "a1", "B", "b1"), Reads("B", "b1", "A", "a1")});
+    EXPECT_EQ(solution.RequiredBy("B", "b1"), Mandatory("A", "a1"));
+    solution.SetTestEnable("B", "b1", false);
+    EXPECT_EQ(solution.EnableRequired(), (Names {"B/b1"}));
+    EXPECT_TRUE(solution.DisabledScopes().empty());
+}
+
+TEST(SolutionMandatory, UnknownScopeThrows)
+{
+    const Solution solution = WithDependencies({Mandatory("A", "a1")});
+    EXPECT_THROW((void)solution.RequiredBy("Z"), std::out_of_range);
+    EXPECT_THROW((void)solution.RequiredBy("A", "zz"), std::out_of_range);
+}
+
+TEST(SolutionMandatory, EnableRequiredFollowsChains)
+{
+    // Two hops: b1 reads a1, which reads c1, in a disabled sequence.
+    Solution chain =
+      WithDependencies({Mandatory("B", "b1"), Reads("B", "b1", "A", "a1"), Reads("A", "a1", "C", "c1")});
+    chain.SetSequenceEnable("C", false);
+    EXPECT_EQ(chain.EnableRequired(), (Names {"C"}));
+
+    // Two disabled sources: the second needs another pass.
+    Solution sources =
+      WithDependencies({Mandatory("B", "b1"), Reads("B", "b1", "A", "a1"), Reads("B", "b1", "C", "c1")});
+    sources.SetTestEnable("A", "a1", false);
+    sources.SetTestEnable("C", "c1", false);
+    EXPECT_EQ(sources.EnableRequired(), (Names {"A/a1", "C/c1"}));
+    EXPECT_TRUE(sources.DisabledScopes().empty());
+}
+
+TEST(SolutionMandatory, EnableRequired)
+{
+    Solution none = WithDependencies({Mandatory("A", "a1")});
+    none.SetTestEnable("A", "a2", false);
+    EXPECT_TRUE(none.EnableRequired().empty());
+
+    Solution test = WithDependencies({Mandatory("A", "a1")});
+    test.SetTestEnable("A", "a1", false);
+    EXPECT_EQ(test.EnableRequired(), (Names {"A/a1"}));
+    EXPECT_TRUE(test.sequences.at("A").tests.at("a1").enabled);
+
+    // A mandatory sequence gets all its tests back.
+    Solution sequence = WithDependencies({Mandatory("A", "")});
+    sequence.SetSequenceEnable("A", false);
+    sequence.SetTestEnable("A", "a2", false);
+    EXPECT_EQ(sequence.EnableRequired(), (Names {"A", "A/a2"}));
+
+    // Its sequence, and the value source that keeps it off.
+    Solution source = WithDependencies({Mandatory("A", "a1"), Reads("A", "a1", "C", "c1")});
+    source.SetSequenceEnable("A", false);
+    source.SetTestEnable("C", "c1", false);
+    EXPECT_EQ(source.EnableRequired(), (Names {"A", "C/c1"}));
+    EXPECT_TRUE(source.DisabledScopes().empty());
+}
+
+TEST(SolutionMandatory, ReplaceWithEnablesRequired)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    solution.SetTestEnable("A", "a1", false);
+    Solution fresh     = FromJson(s_splitGeneration);
+    fresh.dependencies = {Mandatory("A", "a1")};
+    EXPECT_EQ(solution.ReplaceWith(std::move(fresh), 1), (Names {"A/a1"}));
+    EXPECT_TRUE(solution.sequences.at("A").tests.at("a1").enabled);
+    EXPECT_EQ(solution.sequences.at("A").tests.at("a1").state[1], ExecutionState::idle);
 }

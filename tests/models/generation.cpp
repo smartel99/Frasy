@@ -5,6 +5,7 @@
  */
 #include "orchestrator_test_fixture.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -167,4 +168,23 @@ TEST_F(SolutionGenerationTest, ValueReadsBecomeDependencies)
     const Solution solution = generate();
     EXPECT_EQ(solution.dependencies,
               (std::vector<Dependency> {{"Check", "Use", "Cal", "Ref", Dependency::Kind::value, "ref"}}));
+}
+
+TEST_F(SolutionGenerationTest, ToBeEnabledBecomesRunDependency)
+{
+    lua.script(R"(
+        Sequence("Cal", function()
+            Test("Ref", function() Requires(Test():ToBeEnabled()) end)
+        end)
+        Sequence("Check", function()
+            Requires(Sequence():ToBeEnabled())
+            Test("Use", function() end)
+        end)
+    )");
+    const Solution solution = generate();
+    auto           dependencies = solution.dependencies;
+    std::ranges::sort(dependencies, {}, &Dependency::fromSequence);
+    EXPECT_EQ(dependencies,
+              (std::vector<Dependency> {{"Cal", "Ref", "Cal", "Ref", Dependency::Kind::run, ""},
+                                        {"Check", "", "Check", "", Dependency::Kind::run, ""}}));
 }
