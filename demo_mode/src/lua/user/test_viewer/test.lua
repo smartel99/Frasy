@@ -4,7 +4,8 @@
 --- UUT 1 passes everything it runs, UUT 2 fails a measurement and a handshake, UUT 3 aborts at the link check,
 --- in the last sequence.
 --- Every test pauses when executing (Context.values.gui.pace ms, 400 by default) so progress can be followed.
---- Toggle sequences and tests in the Test Viewer (F6) between runs: they end disabled.
+--- Toggle sequences and tests in the Test Viewer (F6) between runs: they end disabled. Power's Supply is mandatory:
+--- neither it nor Power can be unticked.
 
 local function Pace()
     if Context.info.stage ~= Stage.execution then return end
@@ -17,6 +18,7 @@ local function IsUut(uut) return Context.info.uut == uut end
 Sequence("Power", function()
     Requires(Sequence():ToBeFirst())
     Test("Supply", function()
+        Requires(Test():ToBeEnabled())
         Pace()
         Expect(3.3, "Supply voltage"):ToBeInRange(3.2, 3.4)
     end)

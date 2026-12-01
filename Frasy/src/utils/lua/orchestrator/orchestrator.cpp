@@ -63,6 +63,10 @@ std::string Orchestrator::stage2str(Stage stage)
 
 #pragma region Test Related
 namespace {
+/// "Sequence" or "Sequence/Test".
+std::string ScopeName(const std::string& sequence, const std::string& test)
+{ return test.empty() ? sequence : sequence + "/" + test; }
+
 int OnPanic(lua_State* lua)
 {
     FRASY_PROFILE_FUNCTION();
@@ -669,7 +673,12 @@ bool Orchestrator::runStageGenerate(bool regenerate)
             }
             std::lock_guard solutionLock(m_solutionMutex);
             if (fresh) {
-                m_solution.ReplaceWith(std::move(*fresh), m_map.uuts.size());
+                for (const auto& scope : m_solution.ReplaceWith(std::move(*fresh), m_map.uuts.size())) {
+                    BR_LOG_WARN(s_tag,
+                                "Enabled {} again{}: the product makes it mandatory, or needs it for a mandatory scope",
+                                scope,
+                                scope.find('/') == std::string::npos ? ", with its enabled tests" : "");
+                }
                 ++m_solutionRevision;
             }
             sectionCount = m_solution.sections.size();
@@ -1078,6 +1087,13 @@ bool Orchestrator::setTestEnable(const std::string& sequence, const std::string&
     if (m_runActive) { return false; }    // The run already took its snapshot.
     const auto it = m_solution.sequences.find(sequence);
     if (it == m_solution.sequences.end() || !it->second.tests.contains(test)) { return false; }
+    if (const auto by = enable ? std::nullopt : m_solution.RequiredBy(sequence, test)) {
+        BR_LOG_INFO(s_tag,
+                    "{} can't be disabled: mandatory {} needs it",
+                    ScopeName(sequence, test),
+                    ScopeName(by->fromSequence, by->fromTest));
+        return false;
+    }
     m_solution.SetTestEnable(sequence, test, enable);
     ++m_solutionRevision;
     return true;
@@ -1089,6 +1105,13 @@ bool Orchestrator::setSequenceEnable(const std::string& sequence, bool enable)
     std::lock_guard lock(m_solutionMutex);
     if (m_runActive) { return false; }
     if (!m_solution.sequences.contains(sequence)) { return false; }
+    if (const auto by = enable ? std::nullopt : m_solution.RequiredBy(sequence)) {
+        BR_LOG_INFO(s_tag,
+                    "{} can't be disabled: mandatory {} needs it",
+                    sequence,
+                    ScopeName(by->fromSequence, by->fromTest));
+        return false;
+    }
     m_solution.SetSequenceEnable(sequence, enable);
     ++m_solutionRevision;
     return true;

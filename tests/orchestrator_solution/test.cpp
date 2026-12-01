@@ -233,6 +233,24 @@ Sequence("Use", function()
 end)
 )";
 
+// Mandatory: Base/Core, and Check/Use, which reads Base/Src's value; Base/Ref too with the "strict" marker.
+constexpr auto s_productRequired = R"(
+Sequence("Base", function()
+    Test("Core", function() Requires(Test():ToBeEnabled()) end)
+    Test("Ref", function() if exists("strict") then Requires(Test():ToBeEnabled()) end end)
+    Test("Src", function() Expect(5, "src"):ToBeEqual(5):ExportAs("src") end)
+    Test("Extra", function() end)
+end)
+Sequence("Check", function()
+    Requires(Sequence("Base"):ToPass())
+    Test("Use", function()
+        Requires(Test():ToBeEnabled())
+        Expect(Sequence("Base"):Test("Src"):Value("src"), "same"):ToBeEqual(5)
+    end)
+    Test("Other", function() end)
+end)
+)";
+
 const std::vector<std::pair<std::string, const char*>> s_products = {
   {"a", s_productA},
   {"b", s_productB},
@@ -248,6 +266,7 @@ const std::vector<std::pair<std::string, const char*>> s_products = {
   {"values", s_productValues},
   {"cascade", s_productCascade},
   {"undetected", s_productUndetected},
+  {"required", s_productRequired},
 };
 }    // namespace
 
@@ -1087,6 +1106,51 @@ TEST_F(OrchestratorSolutionTest, UndetectedDependency)
     }
 }
 
+TEST_F(OrchestratorSolutionTest, SettersKeepMandatoryScopes)
+{
+    setMarker("strict");
+    ASSERT_TRUE(load("required"));
+    generateAndWait();
+
+    // Mandatory, holding a mandatory test, or read by one.
+    for (const auto& [sequence, test] : std::vector<std::pair<std::string, std::string>> {
+           {"Base", "Core"}, {"Base", "Ref"}, {"Base", "Src"}, {"Base", ""}, {"Check", "Use"}, {"Check", ""}}) {
+        SCOPED_TRACE(sequence + "/" + test);
+        EXPECT_FALSE(test.empty() ? m_orchestrator.setSequenceEnable(sequence, false)
+                                  : m_orchestrator.setTestEnable(sequence, test, false));
+    }
+    EXPECT_TRUE(m_orchestrator.setTestEnable("Base", "Extra", false));
+    EXPECT_TRUE(m_orchestrator.setTestEnable("Check", "Other", false));
+    EXPECT_TRUE(m_orchestrator.setTestEnable("Check", "Other", true));
+
+    // Met at validation and execution.
+    ASSERT_TRUE(runAndWait(true));
+    const Solution solution = m_orchestrator.getSolution();
+    for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
+        SCOPED_TRACE(std::format("UUT {}", uut));
+        EXPECT_EQ(stateOf(solution, uut, "Check", "Use"), ExecutionState::passed);
+        EXPECT_EQ(stateOf(solution, uut, "Base", "Core"), ExecutionState::passed);
+        EXPECT_EQ(stateOf(solution, uut, "Base", "Extra"), ExecutionState::disabled);
+        EXPECT_EQ(m_orchestrator.getUutState(uut), Frasy::UutState::IncompletePassed);
+    }
+}
+
+TEST_F(OrchestratorSolutionTest, RegenerationEnablesMandatory)
+{
+    ASSERT_TRUE(load("required"));
+    generateAndWait();
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Base", "Ref", false));
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Base", "Extra", false));
+
+    // Now mandatory: generation enables it again, and only it.
+    setMarker("strict");
+    generateAndWait();
+    const Solution solution = m_orchestrator.getSolution();
+    EXPECT_TRUE(solution.sequences.at("Base").tests.at("Ref").enabled);
+    EXPECT_FALSE(solution.sequences.at("Base").tests.at("Extra").enabled);
+    EXPECT_FALSE(m_orchestrator.setTestEnable("Base", "Ref", false));
+}
+
 TEST_F(OrchestratorSolutionTest, EnableSettersRefusedDuringRun)
 {
     ASSERT_TRUE(load("live"));
@@ -1258,6 +1322,24 @@ TEST_F(DemoTestViewerTest, ToggledValueSourceDisablesReader)
     expectSequenceEnds({
       {"Measurements", {Incomplete, Fail, Incomplete}},
       {"Calibration", {Incomplete, Skipped, Incomplete}},
+    });
+}
+
+// Supply is mandatory: neither it nor Power can be unticked.
+TEST_F(DemoTestViewerTest, MandatoryTestKeepsItsCheckbox)
+{
+    ASSERT_TRUE(loadDemo());
+    generateAndWait();
+    EXPECT_FALSE(m_orchestrator.setTestEnable("Power", "Supply", false));
+    EXPECT_FALSE(m_orchestrator.setSequenceEnable("Power", false));
+    EXPECT_TRUE(m_orchestrator.setTestEnable("Power", "Reset", false));
+    ASSERT_TRUE(runAndWait());
+
+    using enum ExecutionState;
+    expectStates({
+      {"Power", "", {incomplete, incomplete, incomplete}},
+      {"Power", "Supply", {passed, passed, passed}},
+      {"Power", "Reset", {disabled, disabled, disabled}},
     });
 }
 
