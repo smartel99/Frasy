@@ -735,7 +735,8 @@ function Orchestrator.GetScope()
     return Context.orchestrator.scope
 end
 
-function Orchestrator.HasPassed(scope)
+---@return ScopeResult
+local function ResultOf(scope)
     if not Orchestrator.HasScope(scope) then
         error(NotFound(scope:ToString()))
     end
@@ -743,18 +744,20 @@ function Orchestrator.HasPassed(scope)
     if scope.test ~= nil then
         s = s.tests[scope.test]
     end
-    return s.result:HasPassed()
+    return s.result
+end
+
+--- Internal: the scope's result value (ScopeResult.Value).
+function Orchestrator.GetResult(scope)
+    return ResultOf(scope).result
+end
+
+function Orchestrator.HasPassed(scope)
+    return ResultOf(scope):HasPassed()
 end
 
 function Orchestrator.HasBeenSkipped(scope)
-    if not Orchestrator.HasScope(scope) then
-        error(NotFound(scope:ToString()))
-    end
-    local s = Context.orchestrator.sequences[scope.sequence]
-    if scope.test ~= nil then
-        s = s.tests[scope.test]
-    end
-    return s.result:IsSkipped()
+    return ResultOf(scope):IsSkipped()
 end
 
 -- Removed: only the operator enables and disables scopes. Kept so that products still calling them get told why.

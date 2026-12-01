@@ -134,6 +134,10 @@ means the test did not apply to this run.
 
 A test that records a failed expectation and then hits an unmet requirement is `fail`, not `skipped`.
 
+For requirements, a `disabled` scope counts as passed, and so does a sequence that is `incomplete`
+because some of its tests are disabled: their dependents still run (see
+[Requirements](../lua-reference/requirements.md)). `HasPassed()` still returns the real result.
+
 !!! note "Teams"
     Team synchronization still sends anything other than `pass` as a failure. A test that is
     `skipped` on one UUT therefore fails the same test on its teammates ("Teammate failure").

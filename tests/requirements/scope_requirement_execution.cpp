@@ -1,6 +1,9 @@
 #include "orchestrator_test_fixture.h"
 
+#include <format>
 #include <gtest/gtest.h>
+#include <string>
+#include <utility>
 
 // =============================================================================
 // ScopeRequirement — Execution stage
@@ -101,28 +104,60 @@ TEST_F(ScopeRequirementExecutionTest, ToBeComplete_ChecksNotSkipped)
     EXPECT_FALSE(isMetNow);
 }
 
-TEST_F(ScopeRequirementExecutionTest, ToBeComplete_UnmetWhenDisabled)
+// Every result against every requirement, on a sequence and on a test. Disabled (and a sequence incomplete
+// because of it) counts as passed for the requirements; the queries keep the real result.
+TEST_F(ScopeRequirementExecutionTest, EveryResult_EveryRequirement)
 {
-    lua.script("Context.orchestrator.sequences['SeqA'].result:Set('disabled')");
-    EXPECT_FALSE(lua
-                   .script(R"(
-        local ScopeReq = require('lua/core/framework/scope_requirement/execution')
-        local req = ScopeReq:New(Orchestrator, require('lua/core/framework/scope'):New('SeqA'))
-        return req:ToBeComplete():IsMet()
-    )")
-                   .get<bool>());
+    struct Row {
+        const char* result;
+        bool        toPass;
+        bool        toFail;
+        bool        toBeComplete;
+        bool        hasPassed;
+    };
+    const Row rows[] = {
+      {"pass", true, false, true, true},
+      {"fail", false, true, true, false},
+      {"skipped", false, true, false, false},
+      {"disabled", true, false, true, false},
+      {"incomplete", true, false, true, false},
+    };
+    // { Scope:New arguments, where its result lives }
+    const std::pair<const char*, const char*> scopes[] = {
+      {"'SeqA'", "sequences['SeqA']"},
+      {"'SeqA', 'T1'", "sequences['SeqA'].tests['T1']"},
+    };
+    for (const auto& [scope, target] : scopes) {
+        for (const Row& row : rows) {
+            SCOPED_TRACE(std::format("{} {}", scope, row.result));
+            lua.script(std::format("Context.orchestrator.{}.result:Set('{}')", target, row.result));
+            const auto check = [&](const std::string& expression) {
+                return lua
+                  .script("local ScopeReq = require('lua/core/framework/scope_requirement/execution')\n"
+                          "local req = ScopeReq:New(Orchestrator, require('lua/core/framework/scope'):New(" +
+                          std::string(scope) + "))\nreturn " + expression)
+                  .get<bool>();
+            };
+            EXPECT_EQ(check("req:ToPass():IsMet()"), row.toPass);
+            EXPECT_EQ(check("req:ToFail():IsMet()"), row.toFail);
+            EXPECT_EQ(check("req:ToBeComplete():IsMet()"), row.toBeComplete);
+            EXPECT_EQ(check("req:HasPassed()"), row.hasPassed);
+            EXPECT_EQ(check("req:HasFailed()"), !row.hasPassed);
+        }
+    }
 }
 
-TEST_F(ScopeRequirementExecutionTest, ToPass_UnmetWhenIncomplete)
+// The requirement reads the result when checked, not when created.
+TEST_F(ScopeRequirementExecutionTest, ReadsResultWhenChecked)
 {
-    lua.script("Context.orchestrator.sequences['SeqA'].result:Set('incomplete')");
-    EXPECT_FALSE(lua
-                   .script(R"(
+    EXPECT_TRUE(lua
+                  .script(R"(
         local ScopeReq = require('lua/core/framework/scope_requirement/execution')
-        local req = ScopeReq:New(Orchestrator, require('lua/core/framework/scope'):New('SeqA'))
-        return req:ToPass():IsMet()
+        local rt = ScopeReq:New(Orchestrator, require('lua/core/framework/scope'):New('SeqA')):ToPass()
+        Context.orchestrator.sequences['SeqA'].result:Set('disabled')
+        return rt:IsMet()
     )")
-                   .get<bool>());
+                  .get<bool>());
 }
 
 TEST_F(ScopeRequirementExecutionTest, OrderMethods_ReturnAlwaysTrue)
@@ -216,7 +251,7 @@ TEST_F(ScopeRequirementExecutionTest, Reasons_NameTheScope)
     };
     EXPECT_EQ(reason("'SeqA'", "ToPass"), "Sequence \"SeqA\" has not passed");
     EXPECT_EQ(reason("'SeqA', 'T1'", "ToPass"), "Test \"T1\" of sequence \"SeqA\" has not passed");
-    EXPECT_EQ(reason("'SeqA'", "ToFail"), "Sequence \"SeqA\" has passed");
+    EXPECT_EQ(reason("'SeqA'", "ToFail"), "Sequence \"SeqA\" has not failed");
     EXPECT_EQ(reason("'SeqA', 'T1'", "ToBeComplete"), "Test \"T1\" of sequence \"SeqA\" has been skipped");
 }
 
@@ -232,5 +267,5 @@ TEST_F(ScopeRequirementExecutionTest, RequiresTestToFail_UnmetReason)
         return err.what
     )")
                         .get<std::string>();
-    EXPECT_EQ(what, "UnmetRequirement: Test \"T1\" of sequence \"SeqA\" has passed");
+    EXPECT_EQ(what, "UnmetRequirement: Test \"T1\" of sequence \"SeqA\" has not failed");
 }

@@ -14,6 +14,7 @@
 --- not, see <a href=https://www.gnu.org/licenses/>https://www.gnu.org/licenses/</a>.
 
 local RuntimeRequirement = require("lua/core/framework/runtime_requirement")
+local ScopeResult        = require("lua/core/framework/scope_result")
 
 --- @class ScopeRequirement
 --- @field orchestrator Orchestrator
@@ -77,8 +78,17 @@ function ScopeRequirement:HasPassed()
     return self.orchestrator.HasPassed(self.scope)
 end
 
+--- For ToPass / ToFail, a disabled scope counts as passed, so its dependents still run. So does a sequence that is
+--- incomplete because some of its tests are disabled. HasPassed / HasFailed keep the real result.
+---@param requirement ScopeRequirement
+local function CountsAsPassed(requirement)
+    local result = requirement.orchestrator.GetResult(requirement.scope)
+    return result == ScopeResult.Value.Pass or result == ScopeResult.Value.Disabled
+               or result == ScopeResult.Value.Incomplete
+end
+
 function ScopeRequirement:ToPass()
-    return RuntimeRequirement:New(function() return self.orchestrator.HasPassed(self.scope) end,
+    return RuntimeRequirement:New(function() return CountsAsPassed(self) end,
         string.format("%s has not passed", Describe(self.scope)))
 end
 
@@ -87,15 +97,15 @@ function ScopeRequirement:HasFailed()
 end
 
 function ScopeRequirement:ToFail()
-    return RuntimeRequirement:New(function() return not self.orchestrator.HasPassed(self.scope) end,
-        string.format("%s has passed", Describe(self.scope)))
+    return RuntimeRequirement:New(function() return not CountsAsPassed(self) end,
+        string.format("%s has not failed", Describe(self.scope)))
 end
 
+--- Unmet only for a skipped scope: a disabled one counts as passed.
 function ScopeRequirement:ToBeComplete()
-    -- Cannot perform multiple tests for same board for now
-    -- Thus, this scope must always be done after its target
-    return RuntimeRequirement:New(function() return not self.orchestrator.HasBeenSkipped(self.scope) end,
-        string.format("%s has been skipped", Describe(self.scope)))
+    return RuntimeRequirement:New(function()
+        return self.orchestrator.GetResult(self.scope) ~= ScopeResult.Value.Skipped
+    end, string.format("%s has been skipped", Describe(self.scope)))
 end
 
 return ScopeRequirement

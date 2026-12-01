@@ -79,21 +79,115 @@ TEST_F(ExecutionTest, FailedExpectationThenUnmetRequirement_Fails)
     EXPECT_EQ(result("S"), "fail");
 }
 
-TEST_F(ExecutionTest, RequirementOnDisabledTest_SkipsDependent)
-{
-    lua.script(R"(Define({ { name = 'S', tests = {
-        { name = 'T1' },
-        { name = 'T2', func = function()
+// =============================================================================
+// Requirements on a disabled scope: it counts as passed, so its dependents run
+// =============================================================================
+
+class RequirementOnDisabledTest : public ExecutionTest {
+protected:
+    void SetUp() override
+    {
+        ExecutionTest::SetUp();
+        // Need(kind, sequence[, test]): a test body that requires the scope to pass, fail or be complete.
+        lua.script(R"(
             local ScopeRequirement = require('lua/core/framework/scope_requirement/execution')
             local Scope = require('lua/core/framework/scope')
-            Requires(ScopeRequirement:New(Orchestrator, Scope:New('S', 'T1')):ToPass())
-        end },
-    } } }))");
+            function Need(kind, sequence, test)
+                return function()
+                    local requirement = ScopeRequirement:New(Orchestrator, Scope:New(sequence, test))
+                    Requires(requirement[kind](requirement))
+                end
+            end
+        )");
+        // T1 is the target; the others depend on it.
+        lua.script(R"(Define({ { name = 'S', tests = {
+            { name = 'T1' },
+            { name = 'Pass', func = Need('ToPass', 'S', 'T1') },
+            { name = 'Fail', func = Need('ToFail', 'S', 'T1') },
+            { name = 'Complete', func = Need('ToBeComplete', 'S', 'T1') },
+        } } }))");
+    }
+};
+
+TEST_F(RequirementOnDisabledTest, DisabledTest)
+{
     lua.script("Deselect('S', 'T1')");
     ASSERT_TRUE(runSection()) << lastError;
+    EXPECT_FALSE(ran("S", "T1"));
     EXPECT_EQ(result("S", "T1"), "disabled");
-    EXPECT_EQ(result("S", "T2"), "skipped");
+    EXPECT_EQ(result("S", "Pass"), "pass");
+    EXPECT_EQ(result("S", "Complete"), "pass");
+    // ToFail is for diagnostics on a real failure.
+    EXPECT_EQ(result("S", "Fail"), "skipped");
+    EXPECT_EQ(reason("S", "Fail"), "UnmetRequirement: Test \"T1\" of sequence \"S\" has not failed");
+    // The target keeps its real result.
+    EXPECT_FALSE(query("HasPassed", "S", "T1"));
+    EXPECT_TRUE(query("HasBeenSkipped", "S", "T1"));
     EXPECT_EQ(result("S"), "incomplete");
+}
+
+TEST_F(RequirementOnDisabledTest, SkippedTestDoesntCount)
+{
+    lua.script("Context.orchestrator.sequences['S'].tests['T1'].func = function() error(UnmetRequirement('no')) end");
+    ASSERT_TRUE(runSection()) << lastError;
+    EXPECT_EQ(result("S", "T1"), "skipped");
+    EXPECT_EQ(result("S", "Pass"), "skipped");
+    EXPECT_EQ(result("S", "Complete"), "skipped");
+    EXPECT_EQ(result("S", "Fail"), "pass");
+}
+
+TEST_F(RequirementOnDisabledTest, FailedTest)
+{
+    lua.script("Context.orchestrator.sequences['S'].tests['T1'].func = Fail");
+    ASSERT_TRUE(runSection()) << lastError;
+    EXPECT_EQ(result("S", "T1"), "fail");
+    EXPECT_EQ(result("S", "Pass"), "skipped");
+    EXPECT_EQ(result("S", "Complete"), "pass");
+    EXPECT_EQ(result("S", "Fail"), "pass");
+}
+
+TEST_F(ExecutionTest, RequirementOnDisabledOrIncompleteSequence_RunsDependent)
+{
+    lua.script(R"(
+        local ScopeRequirement = require('lua/core/framework/scope_requirement/execution')
+        local Scope = require('lua/core/framework/scope')
+        local function Need(kind, sequence, test)
+            return function()
+                local requirement = ScopeRequirement:New(Orchestrator, Scope:New(sequence, test))
+                Requires(requirement[kind](requirement))
+            end
+        end
+        Define({
+            { name = 'Off', tests = { { name = 'T1' } } },
+            { name = 'Partial', tests = { { name = 'T1' }, { name = 'T2' } } },
+            { name = 'D', tests = {
+                { name = 'PassOff', func = Need('ToPass', 'Off') },
+                { name = 'FailOff', func = Need('ToFail', 'Off') },
+                { name = 'CompleteOff', func = Need('ToBeComplete', 'Off') },
+                { name = 'PassOffT1', func = Need('ToPass', 'Off', 'T1') },
+                { name = 'FailOffT1', func = Need('ToFail', 'Off', 'T1') },
+                { name = 'PassPartial', func = Need('ToPass', 'Partial') },
+                { name = 'FailPartial', func = Need('ToFail', 'Partial') },
+                { name = 'CompletePartial', func = Need('ToBeComplete', 'Partial') },
+            } },
+        })
+    )");
+    lua.script("Deselect('Off'); Deselect('Partial', 'T2')");
+    ASSERT_TRUE(runSection()) << lastError;
+    EXPECT_EQ(result("Off"), "disabled");
+    EXPECT_EQ(result("Partial"), "incomplete");
+    EXPECT_EQ(result("D", "PassOff"), "pass");
+    EXPECT_EQ(result("D", "FailOff"), "skipped");
+    EXPECT_EQ(result("D", "CompleteOff"), "pass");
+    EXPECT_EQ(result("D", "PassPartial"), "pass");
+    EXPECT_EQ(result("D", "FailPartial"), "skipped");
+    EXPECT_EQ(result("D", "CompletePartial"), "pass");
+    // A test of a disabled sequence is disabled through its sequence, not RunTest.
+    EXPECT_EQ(result("Off", "T1"), "disabled");
+    EXPECT_EQ(result("D", "PassOffT1"), "pass");
+    EXPECT_EQ(result("D", "FailOffT1"), "skipped");
+    EXPECT_FALSE(query("HasPassed", "Off"));
+    EXPECT_FALSE(query("HasPassed", "Partial"));
 }
 
 TEST_F(ExecutionTest, AllTestsSkipped_SequencePasses)

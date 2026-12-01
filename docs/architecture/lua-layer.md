@@ -105,9 +105,9 @@ Evaluated live during execution; if unmet, the current scope is **skipped** (not
 
 | Method | Condition |
 |---|---|
-| `ToPass()` | Target scope completed and all expectations passed |
-| `ToFail()` | Target scope did not pass |
-| `ToBeComplete()` | Target scope ran (regardless of outcome) |
+| `ToPass()` | Target scope completed and all expectations passed, is disabled, or is a sequence incomplete because of disabled tests |
+| `ToFail()` | Target scope failed or was skipped (not disabled, nor incomplete) |
+| `ToBeComplete()` | Target scope wasn't skipped (pass, fail, disabled and incomplete all meet it) |
 
 ### Custom Requirements
 

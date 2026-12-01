@@ -165,8 +165,13 @@ actually runs based on the results of previously-executed scopes.
 
 ### `:ToPass()`
 
-The scope runs only if the referenced scope's result is `pass`. A `skipped`, `disabled` or
-`incomplete` scope doesn't count as passed.
+The scope runs only if the referenced scope passed. A `disabled` scope counts as passed, and so
+does a sequence that is `incomplete` because some of its tests are disabled: disabling a scope
+doesn't skip its dependents. A `fail` or `skipped` scope doesn't count as passed.
+
+!!! warning "Reading a value of a disabled scope"
+    A disabled scope produces no values. A dependent that reads one with `:Value()` fails with
+    `NotFound`, which stops the run of that UUT.
 
 ```lua
 Sequence("Functional", function()
@@ -185,21 +190,21 @@ This is the most common runtime requirement. It also implicitly creates an order
 
 ### `:ToFail()`
 
-The scope runs only if the referenced scope did **not pass**: its result is `fail`, `skipped`,
-`disabled` or `incomplete`.
+The scope runs only if the referenced scope **failed or was skipped**.
+It's meant for extra diagnostics on a failure, so a `disabled` or `incomplete` scope, which counts
+as passed, doesn't meet it.
 
 ```lua
 Sequence("Error Recovery", function()
     Requires(Sequence("Main Test"):ToFail())
-    -- Only runs if "Main Test" failed
+    -- Only runs if "Main Test" failed or was skipped
 end)
 ```
 
 ### `:ToBeComplete()`
 
-The scope runs only if the referenced scope was **not skipped** (it ran to completion,
-regardless of pass/fail). A `disabled` scope counts as skipped. An `incomplete` sequence counts as
-complete: only `skipped` and `disabled` scopes fail this requirement.
+The scope runs unless the referenced scope was **skipped**: `pass`, `fail`, `disabled` and
+`incomplete` all meet it.
 
 ```lua
 Test("Cleanup", function()
@@ -211,7 +216,9 @@ end)
 ### `:HasPassed()` / `:HasFailed()`
 
 Direct boolean queries (not wrapped in `Requires()`). Useful for branching logic within a test
-body:
+body. They return the real result: a `disabled` or `incomplete` scope hasn't passed.
+`:HasFailed()` is `not :HasPassed()`, so it is `true` for a `skipped`, `disabled` or `incomplete`
+scope too; use `:ToFail()` to run only after a real failure.
 
 ```lua
 Test("Conditional Check", function()
@@ -321,6 +328,7 @@ end)
 Sequence("Verification", function()
     Requires(Sequence("Calibration"):ToPass())
 
+    -- If "Measure Reference" is disabled, this read fails (see :ToPass()).
     Test("Compare to Reference", function()
         local ref = Sequence("Calibration"):Test("Measure Reference"):Value("ref_value")
         local measured = readVoltage()
@@ -354,11 +362,11 @@ end)
 | `:ToBeAfter()` | Order | Referenced runs after current |
 | `:ToBeRightBefore()` | Order | Adjacent before |
 | `:ToBeRightAfter()` | Order | Adjacent after |
-| `:ToPass()` | Runtime + Order | Run only if referenced passed |
-| `:ToFail()` | Runtime + Order | Run only if referenced failed |
-| `:ToBeComplete()` | Runtime + Order | Run only if referenced was not skipped |
+| `:ToPass()` | Runtime + Order | Run only if referenced passed (or is disabled, or incomplete) |
+| `:ToFail()` | Runtime + Order | Run only if referenced failed or was skipped |
+| `:ToBeComplete()` | Runtime + Order | Run only if referenced was not skipped (disabled is fine) |
 | `:HasPassed()` | Query | Returns `true` if referenced passed |
-| `:HasFailed()` | Query | Returns `true` if referenced failed |
+| `:HasFailed()` | Query | Returns `true` if referenced has not passed |
 
 ---
 

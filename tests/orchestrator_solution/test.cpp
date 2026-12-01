@@ -1130,3 +1130,25 @@ TEST_F(DemoTestViewerTest, TogglesFromCpp)
       {"Calibration", {Disabled, Disabled, Disabled}},
     });
 }
+
+// A disabled test counts as passed: the sequence requiring its incomplete sequence to pass still runs.
+TEST_F(DemoTestViewerTest, ToggledTestKeepsDependentsRunning)
+{
+    ASSERT_TRUE(loadDemo());
+    generateAndWait();
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Measurements", "Temperature", false));
+    ASSERT_TRUE(runAndWait());
+
+    using enum ExecutionState;
+    expectStates({
+      {"Measurements", "", {incomplete, failed, incomplete}},
+      {"Calibration", "", {passed, skipped, passed}},
+      {"Calibration", "Offset", {passed, skipped, passed}},
+      {"Calibration", "Gain", {passed, skipped, passed}},
+    });
+    using enum Result;
+    expectSequenceEnds({
+      {"Measurements", {Incomplete, Fail, Incomplete}},
+      {"Calibration", {Pass, Skipped, Pass}},
+    });
+}
