@@ -808,6 +808,7 @@ void Orchestrator::runStageExecute(sol::state_view team, const std::vector<std::
                             sol::error err = result;
                             lua["Log"]["E"](err.what());
                         }
+                        std::lock_guard lock {mutex};
                         results[uut] = result.valid();
                     }));
                 }
@@ -844,6 +845,7 @@ void Orchestrator::runStageExecute(sol::state_view team, const std::vector<std::
                                 BR_LUA_ERROR(err.what());
                                 lua["Log"]["e"](err.what());
                             }
+                            std::lock_guard lock {mutex};
                             results[uut] = result.valid();
                         }));
                         if (!m_parallel) {
@@ -890,6 +892,7 @@ void Orchestrator::runStageExecute(sol::state_view team, const std::vector<std::
                                   "That's a tough one...");    // TODO find why sol::error throw an exception
                             }
                         }
+                        std::lock_guard lock {mutex};
                         results[uut] = result.valid();
                     }));
                 }
