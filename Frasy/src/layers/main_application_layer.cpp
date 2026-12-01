@@ -360,7 +360,7 @@ void MainApplicationLayer::renderProfilerTableRow(const ProfileEvent& event, flo
     Widget::Table::CellContent(
       [&renderChilds, &indent](const std::string& name, bool hasChilds) -> void {
           if (indent != 0.0f) { ImGui::Indent(indent); }
-          if (!hasChilds) { ImGui::Text(name.c_str()); }
+          if (!hasChilds) { ImGui::TextUnformatted(name.c_str()); }
           else {
               const auto& bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
               ImGui::PushStyleColor(ImGuiCol_Header, bg);
@@ -374,7 +374,7 @@ void MainApplicationLayer::renderProfilerTableRow(const ProfileEvent& event, flo
           if (ImGui::IsItemHovered()) {
               ImGui::BeginTooltip();
               ImGui::PushTextWrapPos(800.0f);
-              ImGui::Text(name.c_str());
+              ImGui::TextUnformatted(name.c_str());
               ImGui::PopTextWrapPos();
               ImGui::EndTooltip();
           }
