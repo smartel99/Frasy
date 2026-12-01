@@ -67,6 +67,7 @@ public:
     static constexpr std::string_view debugSubdirectory = "debug";
     static constexpr std::string_view lastSubdirectory  = "last";
     static constexpr std::string_view solutionFile      = "lua/solution.json";
+    static constexpr std::string_view dependenciesFile  = "lua/dependencies.json";
 
     /** Where a finished board ends up, given its report. */
     struct ReportOutcome {

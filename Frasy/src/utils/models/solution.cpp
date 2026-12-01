@@ -20,7 +20,10 @@
 #include "Brigerad/Core/Log.h"
 #include "json.hpp"
 
+#include <format>
 #include <fstream>
+#include <stdexcept>
+#include <tuple>
 
 namespace Frasy::Models {
 
@@ -29,6 +32,7 @@ void Solution::Clear()
     sections.clear();
     sequences.clear();
     sequenceOrder.clear();
+    dependencies.clear();
 }
 
 Solution Solution::FromGeneration(std::istream& generation)
@@ -67,6 +71,42 @@ Solution Solution::FromGeneration(std::istream& generation)
         }
     }
     return solution;
+}
+
+void Solution::LoadDependencies(std::istream& generation)
+{
+    const auto gDependencies = nlohmann::json::parse(generation);
+    if (gDependencies.is_null()) {
+        dependencies.clear();
+        return;
+    }
+    if (!gDependencies.is_array()) { throw std::runtime_error("Dependencies are not a list"); }
+
+    const auto hasScope = [this](const std::string& sequence, const std::string& test) {
+        const auto it = sequences.find(sequence);
+        return it != sequences.end() && (test.empty() || it->second.tests.contains(test));
+    };
+    const auto scopeOf = [&hasScope](const nlohmann::json& gScope) {
+        std::pair<std::string, std::string> scope {gScope.at("sequence").get<std::string>(),
+                                                   gScope.value("test", std::string {})};
+        if (!hasScope(scope.first, scope.second)) {
+            throw std::runtime_error(std::format("Dependency on unknown scope {}/{}", scope.first, scope.second));
+        }
+        return scope;
+    };
+
+    std::vector<Dependency> fresh;
+    fresh.reserve(gDependencies.size());
+    for (const auto& gD : gDependencies) {
+        const auto kind = gD.at("kind").get<std::string>();
+        if (kind != "value") { throw std::runtime_error(std::format("Unknown dependency kind '{}'", kind)); }
+        auto& d                              = fresh.emplace_back();
+        std::tie(d.fromSequence, d.fromTest) = scopeOf(gD.at("from"));
+        std::tie(d.toSequence, d.toTest)     = scopeOf(gD.at("to"));
+        d.kind                               = Dependency::Kind::value;
+        d.name                               = gD.at("name").get<std::string>();
+    }
+    dependencies = std::move(fresh);
 }
 
 void Solution::ReplaceWith(Solution&& fresh, std::size_t uutCount)

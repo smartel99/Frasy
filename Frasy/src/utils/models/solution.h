@@ -36,6 +36,22 @@ struct DisabledScope {
     bool operator==(const DisabledScope&) const = default;
 };
 
+/// A scope that depends on another, recorded at generation (`lua/dependencies.json`).
+struct Dependency {
+    enum class Kind {
+        value,    //!< `from` reads a value of `to`.
+    };
+
+    std::string fromSequence;
+    std::string fromTest;    //!< Empty for a sequence.
+    std::string toSequence;
+    std::string toTest;    //!< Empty for a sequence.
+    Kind        kind = Kind::value;
+    std::string name;    //!< The value read.
+
+    bool operator==(const Dependency&) const = default;
+};
+
 struct Solution {
     using subsequence = std::pair<std::string, std::vector<std::vector<std::string>>>;
     using section     = std::vector<std::vector<subsequence>>;
@@ -43,6 +59,7 @@ struct Solution {
     std::vector<section>                      sections      = {};
     std::unordered_map<std::string, Sequence> sequences     = {};
     std::vector<std::string>                  sequenceOrder = {};    //!< Execution order of `sequences`.
+    std::vector<Dependency>                   dependencies  = {};
 
     void Clear();
 
@@ -51,6 +68,12 @@ struct Solution {
      * Entries are enabled, states are empty. Throws on invalid or malformed input.
      */
     [[nodiscard]] static Solution FromGeneration(std::istream& generation);
+
+    /**
+     * Replace `dependencies` with the generation's (`lua/dependencies.json`, `null` when there are none).
+     * Throws on malformed input, an unknown kind or a scope missing from the solution, leaving them untouched.
+     */
+    void LoadDependencies(std::istream& generation);
 
     /**
      * Replace with `fresh`, keeping enable flags of entries that still exist, states reset for `uutCount`.

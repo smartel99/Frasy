@@ -1,6 +1,6 @@
 /**
  * @file    generation.cpp
- * @brief   End to end: Lua Orchestrator.Generate() -> SaveAsJson() -> Solution::FromGeneration(),
+ * @brief   End to end: generate.lua -> SaveAsJson() -> Solution::FromGeneration() and LoadDependencies(),
  *          the same path as Orchestrator::runStageGenerate().
  */
 #include "orchestrator_test_fixture.h"
@@ -12,35 +12,47 @@
 #include <utils/lua/save_as_json.h>
 #include <utils/models/solution.h>
 
+using Frasy::Models::Dependency;
 using Frasy::Models::Solution;
 using Names = std::vector<std::string>;
 
 class SolutionGenerationTest : public OrchestratorTestFixture {
 protected:
     std::filesystem::path m_file;
+    std::filesystem::path m_dependenciesFile;
 
     void SetUp() override
     {
         OrchestratorTestFixture::SetUp();
+        // The real one: the base fixture mocks it.
+        lua.set_function("SaveAsJson",
+                         [](sol::table table, const std::string& file) { Frasy::Lua::SaveAsJson(table, file); });
         // Under the test binary directory, so runs from different build trees don't share it.
         const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
         m_file =
           std::filesystem::current_path() / std::format("models_{}_{}.json", info->test_suite_name(), info->name());
+        m_dependenciesFile = m_file;
+        m_dependenciesFile.replace_extension(".dependencies.json");
     }
 
     void TearDown() override
     {
         std::error_code ec;
         std::filesystem::remove(m_file, ec);
+        std::filesystem::remove(m_dependenciesFile, ec);
         OrchestratorTestFixture::TearDown();
     }
 
     Solution generate()
     {
-        sol::table order = lua.script("return Orchestrator.Generate()");
-        Frasy::Lua::SaveAsJson(order, m_file.string());
+        // As runStageGenerate() does, through generate.lua.
+        sol::function run = lua.script_file(getLuaBaseDir() + "/lua/core/helper/generate.lua");
+        run(m_file.string(), m_dependenciesFile.string());
         std::ifstream is(m_file);
-        return Solution::FromGeneration(is);
+        Solution      solution = Solution::FromGeneration(is);
+        std::ifstream ds(m_dependenciesFile);
+        solution.LoadDependencies(ds);
+        return solution;
     }
 
     /// Number of sections in which `sequence` has a subsequence.
@@ -133,4 +145,26 @@ TEST_F(SolutionGenerationTest, SyncSplitKeepsOrderAcrossSections)
     EXPECT_EQ(solution.sequenceOrder, (Names {"SeqB", "SeqA"}));
     EXPECT_EQ(solution.sequences.at("SeqA").testOrder, (Names {"T2", "T1"}));
     EXPECT_EQ(solution.sequences.at("SeqB").testOrder, (Names {"T1"}));
+}
+
+TEST_F(SolutionGenerationTest, NoValueReadsNoDependencies)
+{
+    lua.script(R"(Sequence("A", function() Test("T", function() end) end))");
+    const Solution solution = generate();
+    EXPECT_TRUE(solution.dependencies.empty());
+}
+
+TEST_F(SolutionGenerationTest, ValueReadsBecomeDependencies)
+{
+    lua.script(R"(
+        Sequence("Cal", function()
+            Test("Ref", function() Expect(5, "ref"):ToBeEqual(5):ExportAs("ref") end)
+        end)
+        Sequence("Check", function()
+            Test("Use", function() Sequence("Cal"):Test("Ref"):Value("ref") end)
+        end)
+    )");
+    const Solution solution = generate();
+    EXPECT_EQ(solution.dependencies,
+              (std::vector<Dependency> {{"Check", "Use", "Cal", "Ref", Dependency::Kind::value, "ref"}}));
 }

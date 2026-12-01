@@ -636,6 +636,12 @@ bool Orchestrator::runStageGenerate(bool regenerate)
     std::lock_guard generateLock(m_generateMutex);
     try {
         if (m_generated && !regenerate) { return true; }
+        // SaveAsJson() only logs a failed write: without the old files, it fails at parse instead of loading them.
+        // Until this generation succeeds, nothing is generated, even if it throws.
+        m_generated = false;
+        std::error_code ec;
+        std::filesystem::remove(solutionFile, ec);
+        std::filesystem::remove(dependenciesFile, ec);
 
         sol::state lua;
         if (!initLua(sol::state_view(lua), 1)) { return false; }
@@ -643,7 +649,7 @@ bool Orchestrator::runStageGenerate(bool regenerate)
         loadTests(sol::state_view(lua), m_testsDir);
         sol::protected_function run = lua.script_file("lua/core/helper/generate.lua");
         run.set_error_handler(lua.script_file("lua/core/framework/error_handler.lua"));
-        auto result = run(solutionFile);
+        auto result = run(solutionFile, dependenciesFile);
         if (!result.valid()) {
             sol::error err = result;
             lua["Log"]["E"](err.what());
@@ -658,6 +664,8 @@ bool Orchestrator::runStageGenerate(bool regenerate)
             if (result.valid()) {
                 std::ifstream os = std::ifstream(std::string(solutionFile));
                 fresh            = Models::Solution::FromGeneration(os);
+                std::ifstream ds = std::ifstream(std::string(dependenciesFile));
+                fresh->LoadDependencies(ds);
             }
             std::lock_guard solutionLock(m_solutionMutex);
             if (fresh) {

@@ -195,6 +195,16 @@ end)
 )";
 
 // Folder names: also the run titles, so they must not match a marker name.
+// Values: "Check" reads a value "Cal" exports.
+constexpr auto s_productValues = R"(
+Sequence("Cal", function()
+    Test("Ref", function() Expect(5, "ref"):ToBeEqual(5):ExportAs("ref") end)
+end)
+Sequence("Check", function()
+    Test("Use", function() Expect(Sequence("Cal"):Test("Ref"):Value("ref"), "same"):ToBeEqual(5) end)
+end)
+)";
+
 const std::vector<std::pair<std::string, const char*>> s_products = {
   {"a", s_productA},
   {"b", s_productB},
@@ -207,6 +217,7 @@ const std::vector<std::pair<std::string, const char*>> s_products = {
   {"flags", s_productFlags},
   {"split_abort", s_productSplitAbort},
   {"removed", s_productRemoved},
+  {"values", s_productValues},
 };
 }    // namespace
 
@@ -406,6 +417,20 @@ TEST_F(OrchestratorSolutionTest, GenerateFillsOrderedSolution)
             EXPECT_EQ(test.state.size(), s_uutCount + 1) << tName;
         }
     }
+}
+
+TEST_F(OrchestratorSolutionTest, GenerateLoadsDependencies)
+{
+    using Frasy::Models::Dependency;
+    ASSERT_TRUE(load("values"));
+    generateAndWait();
+    EXPECT_EQ(m_orchestrator.getSolution().dependencies,
+              (std::vector<Dependency> {{"Check", "Use", "Cal", "Ref", Dependency::Kind::value, "ref"}}));
+
+    // Another product without reads: none left over.
+    ASSERT_TRUE(load("a"));
+    generateAndWait();
+    EXPECT_TRUE(m_orchestrator.getSolution().dependencies.empty());
 }
 
 TEST_F(OrchestratorSolutionTest, GenerationIsNotARun)

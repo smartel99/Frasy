@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+using Frasy::Models::Dependency;
 using Frasy::Models::ExecutionState;
 using Frasy::Models::Sequence;
 using Frasy::Models::Solution;
@@ -40,6 +41,34 @@ constexpr const char* s_badGenerations[] = {
   R"([[[ {"name": "Z", "tests": [[42]]} ]]])",                                     // Test is not a string.
   R"([[[ {"name": "A", "tests": [["x"]]}, {"name": "Z"} ]]])",                     // Valid prefix, then missing tests.
   R"([[[ {"name": "A", "tests": [["x"]]} ]], [[ {"name": 7, "tests": []} ]]])",    // Bad second section.
+};
+
+void LoadDependencies(Solution& solution, const std::string& text)
+{
+    std::istringstream is(text);
+    solution.LoadDependencies(is);
+}
+
+// a2 reads a1's "v"; sequence C reads b3's "w".
+constexpr auto s_dependencies = R"([
+    {"from": {"sequence": "A", "test": "a2"}, "to": {"sequence": "A", "test": "a1"}, "kind": "value", "name": "v"},
+    {"from": {"sequence": "C"}, "to": {"sequence": "B", "test": "b3"}, "kind": "value", "name": "w"}
+])";
+
+// Malformed, or an entry the solution can't hold, possibly after a valid one.
+constexpr const char* s_badDependencies[] = {
+  R"([ {"from": {"sequence": "A", "test": "a2"}, )",    // Truncated.
+  R"({"from": {"sequence": "A"}})",                     // Not a list.
+  R"([ {"from": {"sequence": "A"}, "to": {"sequence": "B", "test": "b1"}, "kind": "run", "name": "v"} ])",
+  R"([ {"from": {"sequence": "A"}, "to": {"sequence": "B", "test": "b1"}, "name": "v"} ])",       // No kind.
+  R"([ {"from": {"sequence": "A"}, "to": {"sequence": "B", "test": "b1"}, "kind": "value"} ])",    // No name.
+  R"([ {"to": {"sequence": "B", "test": "b1"}, "kind": "value", "name": "v"} ])",                  // No from.
+  R"([ {"from": {"test": "a1"}, "to": {"sequence": "B", "test": "b1"}, "kind": "value", "name": "v"} ])",
+  R"([ {"from": {"sequence": "Z"}, "to": {"sequence": "B", "test": "b1"}, "kind": "value", "name": "v"} ])",
+  R"([ {"from": {"sequence": "A"}, "to": {"sequence": "B", "test": "zz"}, "kind": "value", "name": "v"} ])",
+  R"([ {"from": {"sequence": "A"}, "to": {"sequence": "B", "test": "b1"}, "kind": "value", "name": "v"},
+       {"from": {"sequence": "A", "test": "a3"}, "to": {"sequence": "C", "test": "b1"}, "kind": "value",
+        "name": "v"} ])",    // Valid, then a test of another sequence.
 };
 
 Solution Replaced(Solution solution, const std::string& text, std::size_t uutCount)
@@ -177,8 +206,61 @@ TEST(SolutionFromGeneration, BadInputThrows)
 }
 
 // =============================================================================
+// LoadDependencies
+// =============================================================================
+
+TEST(SolutionLoadDependencies, Loads)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    LoadDependencies(solution, s_dependencies);
+    EXPECT_EQ(solution.dependencies,
+              (std::vector<Dependency> {{"A", "a2", "A", "a1", Dependency::Kind::value, "v"},
+                                        {"C", "", "B", "b3", Dependency::Kind::value, "w"}}));
+}
+
+TEST(SolutionLoadDependencies, NullOrEmptyIsNone)
+{
+    for (const auto* text : {"null", "[]"}) {
+        Solution solution = FromJson(s_splitGeneration);
+        LoadDependencies(solution, s_dependencies);
+        LoadDependencies(solution, text);
+        EXPECT_TRUE(solution.dependencies.empty()) << text;
+    }
+}
+
+TEST(SolutionLoadDependencies, BadInputThrowsAndKeepsPrevious)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    LoadDependencies(solution, s_dependencies);
+    const auto previous = solution.dependencies;
+    for (const auto* text : s_badDependencies) {
+        EXPECT_ANY_THROW(LoadDependencies(solution, text)) << text;
+        EXPECT_EQ(solution.dependencies, previous) << text;
+    }
+}
+
+TEST(SolutionLoadDependencies, ClearRemovesThem)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    LoadDependencies(solution, s_dependencies);
+    solution.Clear();
+    EXPECT_TRUE(solution.dependencies.empty());
+}
+
+// =============================================================================
 // ReplaceWith
 // =============================================================================
+
+TEST(SolutionReplaceWith, TakesFreshDependencies)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    LoadDependencies(solution, s_dependencies);
+    Solution fresh = FromJson(s_splitGeneration);
+    LoadDependencies(fresh, R"([ {"from": {"sequence": "B", "test": "b1"}, "to": {"sequence": "A", "test": "a3"},
+                                  "kind": "value", "name": "x"} ])");
+    solution.ReplaceWith(std::move(fresh), 1);
+    EXPECT_EQ(solution.dependencies, (std::vector<Dependency> {{"B", "b1", "A", "a3", Dependency::Kind::value, "x"}}));
+}
 
 TEST(SolutionReplaceWith, KeepsEnableFlags)
 {
