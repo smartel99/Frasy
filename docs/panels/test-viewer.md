@@ -38,7 +38,11 @@ Before starting a run, operators will be able to toggle individual sequences and
 off by clicking checkboxes in the tree. Disabled items don't run: their result is `disabled`, and
 a sequence with a disabled test is `incomplete` rather than passed (see
 [Scope Results](../architecture/test-lifecycle.md#scope-results)). A test that reads a value of a
-disabled one is disabled with it, and shown `disabled` from the start of the run.
+disabled one is disabled with it, and shown `disabled` from the start of the run. A mandatory test or
+sequence (`ToBeEnabled()`, see [Requirements](../lua-reference/requirements.md)) can't be unticked,
+nor can what it needs to run: its sequence, the tests of a mandatory sequence, and anything whose
+values they read. A refused click leaves the checkbox as it was and logs which mandatory scope
+needs it.
 
 This is useful for:
 

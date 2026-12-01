@@ -216,6 +216,34 @@ Test("Cleanup", function()
 end)
 ```
 
+### `:ToBeEnabled()`
+
+Makes the current scope **mandatory**: the operator can't disable it in the Test Viewer. It only
+applies to the scope it's called from, and adds no ordering.
+
+```lua
+Sequence("Power", function()
+    Test("Supply", function()
+        Requires(Test():ToBeEnabled())       -- this test is mandatory
+    end)
+end)
+
+Sequence("Safety", function()
+    Requires(Sequence():ToBeEnabled())       -- the sequence and every test in it are mandatory
+    Test("Interlock", function() end)
+end)
+```
+
+While a scope is mandatory, the operator can't disable anything whose disabling, through the
+value cascade (`:Value()` reads, see `:ToPass()`), would disable a mandatory scope, its sequence, or
+a test of a mandatory sequence. That includes the values a mandatory test reads, and the values
+its sequence body reads. If a regeneration makes a scope the operator had disabled mandatory, it is
+enabled again, with what it needs, and a warning in the log; a sequence enabled again runs its
+enabled tests again too.
+
+Asking it of another scope, such as `Requires(Sequence("Other"):ToBeEnabled())`, fails generation.
+At validation and execution it is always met: a mandatory scope is never disabled.
+
 ### `:HasPassed()` / `:HasFailed()`
 
 Direct boolean queries (not wrapped in `Requires()`). Useful for branching logic within a test
@@ -368,6 +396,7 @@ end)
 | `:ToPass()` | Runtime + Order | Run only if referenced passed (or is disabled, or incomplete) |
 | `:ToFail()` | Runtime + Order | Run only if referenced failed or was skipped |
 | `:ToBeComplete()` | Runtime + Order | Run only if referenced was not skipped (disabled is fine) |
+| `:ToBeEnabled()` | Selection | The current scope is mandatory: the operator can't disable it |
 | `:HasPassed()` | Query | Returns `true` if referenced passed |
 | `:HasFailed()` | Query | Returns `true` if referenced has not passed |
 

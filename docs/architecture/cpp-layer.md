@@ -223,7 +223,7 @@ std::uint64_t getGeneratedLoadId() const;   // getLoadId() the last successful g
 
 // Control
 void toggleUut(std::size_t index);
-bool setSequenceEnable(const std::string& sequence, bool enable);  // false: running or unknown name, ignored
+bool setSequenceEnable(const std::string& sequence, bool enable);  // false: running, unknown name, or mandatory, ignored
 bool setTestEnable(const std::string& sequence, const std::string& test, bool enable);  // Same
 bool generate();  // Async re-generation; false if a run or a generation is in progress
 ```

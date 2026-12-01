@@ -307,7 +307,7 @@ The orchestrator updates these states live during a run, from the events Lua rep
 Enable flags are set on the orchestrator's solution, between runs:
 
 ```cpp
-m_orchestrator.setSequenceEnable("Power On", false);                   // false if running or unknown
+m_orchestrator.setSequenceEnable("Power On", false);                   // false if running, unknown or mandatory
 m_orchestrator.setTestEnable("Power On", "Check Voltage", false);
 ```
 
@@ -324,6 +324,12 @@ m_orchestrator.setTestEnable("Power On", "Check Voltage", false);
 - A `Value()` read of a disabled scope that generation didn't see (behind a condition false at generation) raises
   "Undetected dependency: ... make the read unconditional". At validation it fails the validation, so no UUT
   executes (they all end in error); at execution, it stops the run of that UUT.
+- A scope that calls `Requires(Test():ToBeEnabled())` or `Requires(Sequence():ToBeEnabled())` is mandatory (a `run`
+  edge to itself in `lua/dependencies.json`). The setters refuse to disable anything whose disabling, through the
+  value cascade, would disable a mandatory scope, its sequence, or a test of a mandatory sequence, and log which
+  mandatory scope needs it (`Models::Solution::RequiredBy()`). Enabling is never refused. After a regeneration,
+  mandatory scopes the operator had disabled, and what they need, are enabled again (`EnableRequired()`), with a
+  warning in the log; a sequence enabled again runs its enabled tests again too.
 
 Only the operator enables and disables scopes, so a run disables the same scopes on every UUT. Scripts can't:
 `Orchestrator.Enable` / `Orchestrator.Disable` were removed and raise an error saying so. A script that must not

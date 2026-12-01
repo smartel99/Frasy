@@ -242,7 +242,8 @@ that its dependents still run.
 
 Edges recorded at generation (which runs every body once):
 
-- `run` (D → X): D called `Requires(X:ToBeEnabled())`. A self edge (D → D) makes D mandatory.
+- `run` (D → D): D called `Requires(Test():ToBeEnabled())` or `Requires(Sequence():ToBeEnabled())`, so D is
+  mandatory. Always to itself (6c.4: requiring another scope to be enabled has no real use, and was dropped).
 - `value` (D → X): D read one of X's values with `X:Value(name)`.
 
 Ordering requirements, `ToPass`, `ToFail` and `ToBeComplete` need no edge: after 6c.1, disabling their target
@@ -304,22 +305,27 @@ every rule below. Removed:
   `requirements.md` caveat from 6c.1 is replaced.
 - Demo: Calibration's `Gain` reads Measurements' `Voltage` value; toggling `Voltage` off disables `Gain`.
 - An undetected read at validation fails the validation, so no UUT executes; at execution it stops that UUT.
-- For 6b, noted: `DisabledBy()` recomputes the cascade on each call, so the tree reads the causes once per solution
-  revision, not per row and frame. Later: reports only say "Disabled" for a cascaded scope; the cause could be pushed
+- For 6b, noted: `DisabledBy()` recomputes the cascade on each call, and `RequiredBy()` (6c.4) copies the solution
+  and runs it twice, so the tree reads both once per solution revision, not per row and frame. Later: reports only say "Disabled" for a cascaded scope; the cause could be pushed
   with the selection and used as the reason (e.g. "reads ref of Cal/Ref").
 
-**6c.4 — `Requires(X:ToBeEnabled())`**
+**6c.4 — `Requires(Test():ToBeEnabled())`, mandatory scopes**
 
-- Lua: valid in all three stages; at execution, met when the target isn't disabled; no ordering at generation.
-- Must-run set in C++: self-edge scopes, targets of `run` edges from enabled scopes, all tests of a must-run
-  sequence, and the value sources of all of these, transitively.
-- `setSequenceEnable` / `setTestEnable` refuse to disable a must-run scope, and to enable a scope whose
-  `ToBeEnabled` target is disabled (they already return `bool`): the target is enabled first. A query gives the
-  reason for 6b ("required by Seq/T", "needs Seq/T enabled").
-- Tests, `requirements.md`, demo: a mandatory test, and a test that requires another to be enabled.
+- Restricted to the current scope (agreed): requiring another scope to be enabled had no real use, and its target
+  could be undeclared at validation and execution (no ordering). Generation records a `run` edge to itself; once
+  every body has run, an edge to another scope fails generation with a clear message. At validation and execution
+  it is always met.
+- C++: `LoadDependencies` only accepts `run` edges to their own scope. `RequiredBy(sequence, test)` simulates
+  disabling and returns the mandatory scope that wouldn't run anymore: the scope itself, its sequence, a test of a
+  mandatory sequence, or a value source read by one (through the cascade). Enabling never breaks one.
+- `setSequenceEnable` / `setTestEnable` refuse such a disable. After a regeneration, `ReplaceWith` enables
+  mandatory scopes the operator had disabled (`EnableRequired()`, which follows sequences, tests and value
+  sources), and the orchestrator logs a warning per scope.
+- Tests, `requirements.md`, `test-lifecycle.md`, panel page, demo: Power's `Supply` is mandatory.
 
-Public API: `Orchestrator.Enable` / `Disable` removed (6c.0, breaking); `ToBeEnabled()` is new; `ToPass` /
-`ToBeComplete` / `ToFail` change on a disabled target; setters refuse must-run scopes; new queries.
+Public API: `Orchestrator.Enable` / `Disable` removed (6c.0, breaking); `ToBeEnabled()` is new (current scope
+only); `ToPass` / `ToBeComplete` / `ToFail` change on a disabled target; setters refuse to disable mandatory scopes
+and what they need; new queries (`DisabledBy`, `RequiredBy`).
 
 ### Phase 6b — Test Selection window
 
