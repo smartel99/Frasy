@@ -30,6 +30,8 @@
 #    include <Brigerad.h>
 #    include <Brigerad/Renderer/Texture.h>
 
+#    include <optional>
+#    include <thread>
 #    include <vector>
 
 
@@ -87,7 +89,9 @@ protected:
 
     void renderAbout();
     void renderProfiler();
-    void renderProfilerTable(const std::thread::id& id, const ProfilerDetails& details);
+    /// @return The thread whose reset was requested, if any. Called under the profiler's lock: the caller resets.
+    [[nodiscard]] std::optional<std::thread::id> renderProfilerTable(const std::thread::id& id,
+                                                                     const ProfilerDetails& details);
     void renderProfilerTableRow(const ProfileEvent& event, float totalTime, float indent = 0.0f);
     void renderProfilerGraphs();
 

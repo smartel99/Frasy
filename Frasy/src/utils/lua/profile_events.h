@@ -30,8 +30,11 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <string>
+#include <thread>
+#include <utility>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
@@ -89,7 +92,11 @@ public:
           [](std::chrono::microseconds tot, const ProfileEvent& event) { return tot + event.totalTime; });
     }
 
-    void reset() { m_events.clear(); }
+    void reset()
+    {
+        m_events.clear();
+        m_activeEvent = nullptr;    // Pointed into m_events.
+    }
 
 private:
     friend class Profiler;
@@ -123,18 +130,36 @@ public:
         return s_instance;
     }
 
-    void reset() { m_events.clear(); }
-    void reset(std::thread::id id) { m_events[id].reset(); }
+    void reset()
+    {
+        std::lock_guard lock(m_mutex);
+        m_events.clear();
+    }
+    void reset(std::thread::id id)
+    {
+        std::lock_guard lock(m_mutex);
+        if (const auto it = m_events.find(id); it != m_events.end()) { it->second.reset(); }
+    }
     void enable() { m_enabled = true; }
     void disable() { m_enabled = false; }
     bool isEnabled() const { return m_enabled; }
 
-    const std::map<std::thread::id, ProfilerDetails>& getEvents() const { return m_events; }
+    /**
+     * @brief Read the events, by thread, under the profiler's lock: reporting threads wait until @p reader returns.
+     * Don't call the profiler from @p reader (deadlock), nor keep references to the events past a reset().
+     */
+    template<typename Reader>
+    decltype(auto) read(Reader&& reader) const
+    {
+        std::lock_guard lock(m_mutex);
+        return std::forward<Reader>(reader)(std::as_const(m_events));
+    }
 
     void reportCallEvent(const ProfileEventHeader& header)
     {
         if (!m_enabled) { return; }
-        auto isEvent = [&header](const ProfileEvent& event) { return event.header == header; };
+        std::lock_guard lock(m_mutex);
+        auto            isEvent = [&header](const ProfileEvent& event) { return event.header == header; };
 
         auto  id     = std::this_thread::get_id();
         auto& events = m_events[id];
@@ -170,7 +195,8 @@ public:
     void reportReturnEvent([[maybe_unused]] const ProfileEventHeader& header)
     {
         if (!m_enabled) { return; }
-        auto id = std::this_thread::get_id();
+        std::lock_guard lock(m_mutex);
+        auto            id = std::this_thread::get_id();
 
         auto& event = m_events[id];
         if (event.m_activeEvent == nullptr) {
@@ -211,11 +237,14 @@ public:
       const std::function<bool(const ProfileEvent&, const ProfileEvent&)>& func = sortByTotalTimeDesc)
     {
         BR_ASSERT(func, "Function is not callable");
+        std::lock_guard lock(m_mutex);
         m_sortFunction = func;
     }
 
 private:
-    std::atomic_bool                           m_enabled = false;
+    std::atomic_bool m_enabled = false;
+    //! Guards m_events and m_sortFunction: Lua threads report while the UI reads.
+    mutable std::mutex                         m_mutex;
     std::map<std::thread::id, ProfilerDetails> m_events;
 
     std::function<bool(const ProfileEvent&, const ProfileEvent&)> m_sortFunction = sortByTotalTimeDesc;

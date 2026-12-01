@@ -253,6 +253,8 @@ void MainApplicationLayer::renderAbout()
 
 void MainApplicationLayer::renderProfiler()
 {
+    bool                           resetAll = false;
+    std::optional<std::thread::id> resetThread;
     if (!ImGui::Begin("Lua Profiler", &m_renderProfiler)) { goto skip_render; }
 
     if (bool enabled = Profiler::get().isEnabled(); ImGui::Checkbox("Enabled", &enabled)) {
@@ -263,38 +265,44 @@ void MainApplicationLayer::renderProfiler()
     }
 
     ImGui::SameLine();
-    if (ImGui::Button("Reset All")) {
-        Profiler&  profiler   = Profiler::get();
-        const bool wasEnabled = profiler.isEnabled();
-        profiler.disable();
-        profiler.reset();
-        if (wasEnabled) { profiler.enable(); }
-        m_profileGraphPopups.clear();
-    }
+    resetAll = ImGui::Button("Reset All");
 
     ImGui::SameLine();
     if (ImGui::Button("Dump Trace")) { DumpProfileEvents(); }
 
-    if (!ImGui::BeginTabBar("profiler_threads")) { return; }
-    for (auto&& [id, details] : Profiler::get().getEvents()) {
-        renderProfilerTable(id, details);
+    if (ImGui::BeginTabBar("profiler_threads")) {
+        // Under the profiler's lock, as Lua threads report into these events. Resets wait until it's released.
+        Profiler::get().read([&](const auto& threads) {
+            for (auto&& [id, details] : threads) {
+                if (auto requested = renderProfilerTable(id, details)) { resetThread = requested; }
+            }
+            ImGui::EndTabBar();
+            renderProfilerGraphs();
+        });
     }
-    ImGui::EndTabBar();
 
-    renderProfilerGraphs();
+    if (resetAll) { Profiler::get().reset(); }
+    else if (resetThread) {
+        Profiler::get().reset(*resetThread);
+    }
+    if (resetAll || resetThread) {
+        m_profileGraphPopups.clear();    // They point into the events.
+    }
 
 skip_render:
     ImGui::End();
 }
 
-void MainApplicationLayer::renderProfilerTable(const std::thread::id& id, const ProfilerDetails& details)
+std::optional<std::thread::id> MainApplicationLayer::renderProfilerTable(const std::thread::id& id,
+                                                                         const ProfilerDetails& details)
 {
     bool        isTabActive = ImGui::BeginTabItem(details.label().c_str());
     const auto& events      = details.getEvents();
     std::string threadId    = std::format("Thread {}", id);
 
     float totalTime      = static_cast<float>(details.getTotalTime().count());
-    auto  onHoverTooltip = [&threadId, &totalTime, &top = events.front()] {
+    auto  onHoverTooltip = [&threadId, &totalTime, &events] {
+        const auto& top = events.front();
         ImGui::BeginTooltip();
         ImGui::PushTextWrapPos(800.0f);
         ImGui::Text(threadId.c_str());
@@ -308,26 +316,21 @@ void MainApplicationLayer::renderProfilerTable(const std::thread::id& id, const 
     };
 
     if (ImGui::IsItemHovered() && !events.empty()) { onHoverTooltip(); }
-    if (!isTabActive) { return; }
+    if (!isTabActive) { return std::nullopt; }
 
     if (!ImGui::BeginTabBar(details.label().c_str())) {
         ImGui::EndTabItem();    // details.label tab item.
-        return;
+        return std::nullopt;
     }
     isTabActive = ImGui::BeginTabItem(threadId.c_str());
     if (ImGui::IsItemHovered() && !events.empty()) { onHoverTooltip(); }
     if (!isTabActive) {
         ImGui::EndTabItem();    // details.label tab item.
         ImGui::EndTabBar();     // Threads tab bar.
-        return;
+        return std::nullopt;
     }
-    if (ImGui::Button(std::format("Reset##{}", id).c_str())) {
-        Profiler& profiler = Profiler::get();
-        profiler.disable();
-        profiler.reset();
-        profiler.enable();
-        m_profileGraphPopups.clear();
-    }
+    // Requested only: the profiler is locked while this renders.
+    const bool reset = ImGui::Button(std::format("Reset##{}", id).c_str());
     ImGui::Text("Total time: %fus", totalTime);
 
     float indent = 0.0f;
@@ -348,6 +351,7 @@ void MainApplicationLayer::renderProfilerTable(const std::thread::id& id, const 
     ImGui::EndTabItem();
     ImGui::EndTabBar();
     ImGui::EndTabItem();
+    return reset ? std::optional(id) : std::nullopt;
 }
 
 void MainApplicationLayer::renderProfilerTableRow(const ProfileEvent& event, float totalTime, float indent)
@@ -563,12 +567,14 @@ void MainApplicationLayer::DumpProfileEvents()
       {"traceEvents", nlohmann::json::array()},
       {"stackFrames", nlohmann::json {}},
     };
-    for (auto&& [id, profiler] : Profiler::get().getEvents()) {
-        j["traceEvents"] += profilerMetadata(profiler);
-        for (auto&& event : profiler.getEvents()) {
-            addEventToJson(j, event, profiler.threadId());
+    Profiler::get().read([&j](const auto& threads) {
+        for (auto&& [id, profiler] : threads) {
+            j["traceEvents"] += profilerMetadata(profiler);
+            for (auto&& event : profiler.getEvents()) {
+                addEventToJson(j, event, profiler.threadId());
+            }
         }
-    }
+    });
     std::ofstream file = std::ofstream("profile_events.json");
     file << j.dump();
 }
