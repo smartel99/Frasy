@@ -123,7 +123,8 @@ protected:
                 values = {},
                 order_requirements = {},
                 sync_requirements = {},
-                selection = {}
+                selection = {},
+                dependencies = {}
             }
         )");
         teamFailCount = 0;

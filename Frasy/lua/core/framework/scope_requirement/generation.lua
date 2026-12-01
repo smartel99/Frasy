@@ -35,7 +35,10 @@ function ScopeRequirement:Test(name)
 end
 
 function ScopeRequirement:Value(name)
-    return self.orchestrator.GetValue(self.scope, name)
+    local value = self.orchestrator.GetValue(self.scope, name)
+    -- Only successful reads: a read that raises is retried by generation.
+    self.orchestrator.AddDependency(self.orchestrator.GetScope(), self.scope, "value", name)
+    return value
 end
 
 function ScopeRequirement:ToBeFirst()

@@ -34,6 +34,7 @@ if Context.orchestrator == nil then
         values = {},
         order_requirements = {},
         sync_requirements = {},
+        dependencies = {},
     }
 end
 
@@ -324,6 +325,7 @@ end
 
 function Orchestrator.Generate()
     Log.D("Generation")
+    Context.orchestrator.dependencies = {}
     local sd = {} -- sequences dependencies
     local td = {} -- tests dependencies
     local ss = {} -- sequences synchronization
@@ -686,6 +688,34 @@ function Orchestrator.GetValue(scope, name)
         error(NotFound())
     end
     return Context.orchestrator.values[scope.sequence][scope.test][name]
+end
+
+--- Record that @p from depends on @p to, once. Nothing is recorded outside a scope, nor a scope reading its own
+--- value.
+---@param kind string "value"
+---@param name any The value read, for "value"; kept as a string
+function Orchestrator.AddDependency(from, to, kind, name)
+    if from == nil then return end
+    if kind == "value" and from.sequence == to.sequence and from.test == to.test then return end
+    if name ~= nil then name = tostring(name) end
+    for _, d in ipairs(Context.orchestrator.dependencies) do
+        if d.from.sequence == from.sequence and d.from.test == from.test and d.to.sequence == to.sequence
+            and d.to.test == to.test and d.kind == kind and d.name == name then
+            return
+        end
+    end
+    -- Copies: scopes can change after the call (ScopeRequirement:Test()).
+    table.insert(Context.orchestrator.dependencies, {
+        from = { sequence = from.sequence, test = from.test },
+        to = { sequence = to.sequence, test = to.test },
+        kind = kind,
+        name = name,
+    })
+end
+
+--- The dependencies recorded by the last Generate().
+function Orchestrator.GetDependencies()
+    return Context.orchestrator.dependencies
 end
 
 function Orchestrator.AddOrderRequirement(requirement)
