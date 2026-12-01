@@ -673,7 +673,9 @@ bool Orchestrator::runStageGenerate(bool regenerate)
             }
             std::lock_guard solutionLock(m_solutionMutex);
             if (fresh) {
-                for (const auto& scope : m_solution.ReplaceWith(std::move(*fresh), m_map.uuts.size())) {
+                const auto enabled = m_solution.ReplaceWith(std::move(*fresh), m_map.uuts.size());
+                m_solution.ApplySelection(disabledUuts());
+                for (const auto& scope : enabled) {
                     BR_LOG_WARN(s_tag,
                                 "Enabled {} again{}: the product makes it mandatory, or needs it for a mandatory scope",
                                 scope,
@@ -1051,12 +1053,22 @@ void Orchestrator::toggleUut(std::size_t index)
     else {
         m_uutStates.at(index) = state;
     }
+    applySelection();
 }
 
 void Orchestrator::setUutState(std::size_t index, UutState state)
 {
     if (isRunning()) { return; }
     m_uutStates.at(index) = state;
+    applySelection();
+}
+
+void Orchestrator::applySelection()
+{
+    std::lock_guard lock(m_solutionMutex);
+    if (m_runActive) { return; }
+    m_solution.ApplySelection(disabledUuts());
+    ++m_solutionRevision;
 }
 
 
@@ -1080,6 +1092,15 @@ bool Orchestrator::generate()
     return true;
 }
 
+std::vector<std::size_t> Orchestrator::disabledUuts() const
+{
+    std::vector<std::size_t> uuts;
+    for (std::size_t uut = 0; uut < m_uutStates.size(); ++uut) {
+        if (m_uutStates[uut] == UutState::Disabled) { uuts.push_back(uut); }
+    }
+    return uuts;
+}
+
 bool Orchestrator::setTestEnable(const std::string& sequence, const std::string& test, bool enable)
 {
     if (isRunning()) { return false; }
@@ -1095,6 +1116,7 @@ bool Orchestrator::setTestEnable(const std::string& sequence, const std::string&
         return false;
     }
     m_solution.SetTestEnable(sequence, test, enable);
+    m_solution.ApplySelection(disabledUuts());
     ++m_solutionRevision;
     return true;
 }
@@ -1113,6 +1135,7 @@ bool Orchestrator::setSequenceEnable(const std::string& sequence, bool enable)
         return false;
     }
     m_solution.SetSequenceEnable(sequence, enable);
+    m_solution.ApplySelection(disabledUuts());
     ++m_solutionRevision;
     return true;
 }

@@ -102,6 +102,12 @@ struct Solution {
     void ResetStates(std::size_t uutCount);
 
     /**
+     * Show a change of the enable flags, or of the disabled UUTs, before a run: states that are idle or disabled follow
+     * DisabledScopes(), and are disabled on every UUT in @p disabledUuts. A past run's results stay.
+     */
+    void ApplySelection(const std::vector<std::size_t>& disabledUuts = {});
+
+    /**
      * Set a sequence's state for a UUT. `running` never overwrites `disabled` or `skipped`: Lua reports the start of
      * those too. Any other state applies: an end is authoritative. `disabled` and `skipped` also apply to the
      * sequence's tests that are still idle.

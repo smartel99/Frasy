@@ -1000,3 +1000,65 @@ TEST(SolutionMandatory, ReplaceWithEnablesRequired)
     EXPECT_TRUE(solution.sequences.at("A").tests.at("a1").enabled);
     EXPECT_EQ(solution.sequences.at("A").tests.at("a1").state[1], ExecutionState::idle);
 }
+
+// =============================================================================
+// ApplySelection: flags shown before a run
+// =============================================================================
+
+TEST(SolutionApplySelection, IdleAndDisabledFollowTheFlags)
+{
+    Solution solution = WithDependencies({Reads("B", "b1", "A", "a1")});
+    solution.ResetStates(2);
+    solution.SetTestEnable("A", "a1", false);
+    solution.ApplySelection();
+    for (std::size_t uut = 1; uut <= 2; ++uut) {
+        EXPECT_EQ(solution.sequences.at("A").tests.at("a1").state[uut], ExecutionState::disabled);
+        EXPECT_EQ(solution.sequences.at("B").tests.at("b1").state[uut], ExecutionState::disabled);    // Cascade.
+        EXPECT_EQ(solution.sequences.at("A").tests.at("a2").state[uut], ExecutionState::idle);
+        EXPECT_EQ(solution.sequences.at("A").state[uut], ExecutionState::idle);
+    }
+
+    solution.SetSequenceEnable("C", false);
+    solution.ApplySelection();
+    EXPECT_EQ(solution.sequences.at("C").state[1], ExecutionState::disabled);
+    EXPECT_EQ(solution.sequences.at("C").tests.at("c1").state[1], ExecutionState::disabled);
+
+    // Back on.
+    solution.SetTestEnable("A", "a1", true);
+    solution.SetSequenceEnable("C", true);
+    solution.ApplySelection();
+    EXPECT_EQ(solution.sequences.at("A").tests.at("a1").state[1], ExecutionState::idle);
+    EXPECT_EQ(solution.sequences.at("B").tests.at("b1").state[1], ExecutionState::idle);
+    EXPECT_EQ(solution.sequences.at("C").tests.at("c1").state[2], ExecutionState::idle);
+}
+
+TEST(SolutionApplySelection, KeepsRunResults)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    solution.ResetStates(2);
+    solution.sequences.at("A").tests.at("a1").state[1] = ExecutionState::passed;
+    solution.sequences.at("A").tests.at("a1").state[2] = ExecutionState::failed;
+    solution.SetTestEnable("A", "a1", false);
+    solution.ApplySelection();
+    EXPECT_EQ(solution.sequences.at("A").tests.at("a1").state[1], ExecutionState::passed);
+    EXPECT_EQ(solution.sequences.at("A").tests.at("a1").state[2], ExecutionState::failed);
+}
+
+TEST(SolutionApplySelection, DisabledUuts)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    solution.ResetStates(2);
+    solution.sequences.at("A").tests.at("a1").state[2] = ExecutionState::passed;
+    solution.ApplySelection({2});
+    EXPECT_EQ(solution.sequences.at("A").state[2], ExecutionState::disabled);
+    EXPECT_EQ(solution.sequences.at("B").tests.at("b1").state[2], ExecutionState::disabled);
+    EXPECT_EQ(solution.sequences.at("A").tests.at("a1").state[2], ExecutionState::passed);    // A result stays.
+    EXPECT_EQ(solution.sequences.at("A").state[1], ExecutionState::idle);
+
+    // Enabled again: what the flags say.
+    solution.SetTestEnable("B", "b1", false);
+    solution.ApplySelection();
+    EXPECT_EQ(solution.sequences.at("A").state[2], ExecutionState::idle);
+    EXPECT_EQ(solution.sequences.at("B").tests.at("b1").state[2], ExecutionState::disabled);
+    EXPECT_EQ(solution.sequences.at("B").tests.at("b2").state[2], ExecutionState::idle);
+}

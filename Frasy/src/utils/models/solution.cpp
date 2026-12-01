@@ -272,6 +272,25 @@ bool Solution::ApplyProgress(
     return false;
 }
 
+void Solution::ApplySelection(const std::vector<std::size_t>& disabledUuts)
+{
+    const auto off   = DisabledWithCause(*this);
+    const auto apply = [&](std::vector<ExecutionState>& states, bool isOff) {
+        for (std::size_t uut = 0; uut < states.size(); ++uut) {
+            if (states[uut] != idle && states[uut] != disabled) { continue; }
+            const bool uutOff = std::ranges::find(disabledUuts, uut) != disabledUuts.end();
+            states[uut]       = isOff || uutOff ? disabled : idle;
+        }
+    };
+    for (auto& [sName, sequence] : sequences) {
+        const bool sOff = off.contains({sName, ""});
+        apply(sequence.state, sOff);
+        for (auto& [tName, test] : sequence.tests) {
+            apply(test.state, sOff || off.contains({sName, tName}));
+        }
+    }
+}
+
 void Solution::DisableUut(std::size_t uut)
 {
     for (auto& [sName, sequence] : sequences) {
