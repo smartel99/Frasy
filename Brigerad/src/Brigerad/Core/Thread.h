@@ -21,51 +21,54 @@
 
 #ifdef _WIN32
 
-#include <string_view>
-#include <thread>
-#include <fstream>
-#include <utility>
+#    include <fstream>
+#    include <string_view>
+#    include <thread>
+#    include <utility>
 
-#include <cpptrace/from_current.hpp>
+#    include <cpptrace/from_current.hpp>
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <processthreadsapi.h>
+#    ifndef NOMINMAX
+#        define NOMINMAX
+#    endif
+#    include <processthreadsapi.h>
+#    include <windows.h>
 
-#if __has_include(<pthread.h>)
-#include <pthread.h>
-#endif
+#    if __has_include(<pthread.h>)
+#        include <pthread.h>
+#    endif
 
-#define BR_BEGIN_GUARDED_SCOPE \
-[&]{      \
+#    define BR_BEGIN_GUARDED_SCOPE [&] {      \
     CPPTRACE_SEH_TRY {\
         [&] {\
             CPPTRACE_TRY
 
-#define BR_END_GUARDED_SCOPE \
-             CPPTRACE_CATCH(std::exception& e) {\
-                ::Brigerad::_internalDoNotUse::addExceptionMessage(e);\
-                ::Brigerad::_internalDoNotUse::printException(cpptrace::from_current_exception());\
-            }\
-        }();\
-    }\
-CPPTRACE_SEH_EXCEPT(::Brigerad::_internalDoNotUse::parseFilter(GetExceptionCode())) {\
-                    ::Brigerad::_internalDoNotUse::printException(cpptrace::from_current_exception());\
-    } \
-}();
+#    define BR_END_GUARDED_SCOPE                                                                                       \
+        CPPTRACE_CATCH(std::exception& e)                                                                              \
+        {                                                                                                              \
+            ::Brigerad::_internalDoNotUse::addExceptionMessage(e);                                                     \
+            ::Brigerad::_internalDoNotUse::printException(cpptrace::from_current_exception());                         \
+        }                                                                                                              \
+        }                                                                                                              \
+        ();                                                                                                            \
+        }                                                                                                              \
+        CPPTRACE_SEH_EXCEPT(::Brigerad::_internalDoNotUse::parseFilter(GetExceptionCode()))                            \
+        {                                                                                                              \
+            ::Brigerad::_internalDoNotUse::printException(cpptrace::from_current_exception());                         \
+        }                                                                                                              \
+        }                                                                                                              \
+        ();
 
 namespace Brigerad {
 constexpr bool IsPthread()
 {
     return !std::same_as<decltype(std::declval<std::jthread>().native_handle()), HANDLE>;
 }
-#if __has_include(<pthread.h>)
+#    if __has_include(<pthread.h>)
 using ThreadHandle_t = pthread_t;
-#else
+#    else
 using ThreadHandle_t = HANDLE;
-#endif
+#    endif
 
 bool SetThreadName(HANDLE thread, std::string_view name);
 bool SetThreadPriority(HANDLE thread, int priority);
@@ -98,32 +101,31 @@ std::jthread MakeThread(F&& f, Args&&... args)
     // If f takes a stop_token:
     if constexpr (std::is_invocable_v<F, std::stop_token, Args...>) {
         return std::jthread(
-            [func = std::forward<F>(f),
-             ... fargs = std::forward<Args>(args)](std::stop_token st) mutable {
-                BR_BEGIN_GUARDED_SCOPE {
-                    std::invoke(std::forward<F>(func), st,
-                                std::forward<Args>(fargs)...);
-                }
-                BR_END_GUARDED_SCOPE
-            });
-    } else {
-        return std::jthread([func = std::forward<F>(f),
-                             ... fargs = std::forward<Args>(args)]() mutable {
-            BR_BEGIN_GUARDED_SCOPE {
-                std::invoke(std::forward<F>(func),
-                            std::forward<Args>(fargs)...);
+          [func = std::forward<F>(f), ... fargs = std::forward<Args>(args)](std::stop_token st) mutable {
+              BR_BEGIN_GUARDED_SCOPE
+              {
+                  std::invoke(std::forward<F>(func), st, std::forward<Args>(fargs)...);
+              }
+              BR_END_GUARDED_SCOPE
+          });
+    }
+    else {
+        return std::jthread([func = std::forward<F>(f), ... fargs = std::forward<Args>(args)]() mutable {
+            BR_BEGIN_GUARDED_SCOPE
+            {
+                std::invoke(std::forward<F>(func), std::forward<Args>(fargs)...);
             }
             BR_END_GUARDED_SCOPE
         });
     }
 }
 
-#if __has_include(<pthread.h>)
+#    if __has_include(<pthread.h>)
 bool SetThreadName(pthread_t thread, std::string_view name);
 bool SetThreadPriority(pthread_t thread, int priority);
-#endif
+#    endif
 }
 #else
-#error Only supported on Windows!
+#    error Only supported on Windows!
 #endif
-#endif //BRIGERAD_CORE_THREAD_H
+#endif    // BRIGERAD_CORE_THREAD_H
