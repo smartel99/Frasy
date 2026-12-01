@@ -79,6 +79,13 @@ function ScopeRequirement:HasPassed()
     return true
 end
 
+--- Makes the current scope mandatory: the operator can't disable it. Another scope fails generation, once every
+--- body has run (an error here would only make generation retry the body).
+function ScopeRequirement:ToBeEnabled()
+    self.orchestrator.AddDependency(self.orchestrator.GetScope(), self.scope, "run")
+    return RuntimeRequirement:New(function() return true end)
+end
+
 function ScopeRequirement:ToPass()
     -- Cannot perform multiple tests for same board for now
     -- Thus, the current test must always be after the requested scope

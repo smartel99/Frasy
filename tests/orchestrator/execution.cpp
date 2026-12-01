@@ -538,3 +538,29 @@ TEST_F(OrchestratorTestFixture, ValueOfDisabledTest_OnlyReportedAfterGeneration)
     lua.script("Context.orchestrator.scope = nil");
     EXPECT_EQ(lua.script("return Read()").get<std::string>().find("Undetected dependency: a script reads \"v\""), 0u);
 }
+
+// =============================================================================
+// ToBeEnabled(): checked at generation, met once the scope runs
+// =============================================================================
+
+TEST_F(ExecutionTest, ToBeEnabled_MetWhenRunning)
+{
+    lua.script(R"(
+        local Execution = require('lua/core/framework/scope_requirement/execution')
+        Define({ { name = 'S', tests = {
+            { name = 'T1', func = function() Requires(Execution:New(Orchestrator, Orchestrator.GetScope()):ToBeEnabled()) end },
+        } } })
+    )");
+    ASSERT_TRUE(runSection()) << lastError;
+    EXPECT_EQ(result("S", "T1"), "pass");
+}
+
+TEST_F(OrchestratorTestFixture, ToBeEnabled_MetAtValidation)
+{
+    createTest("S", "T1", true);
+    setStage("validation");
+    EXPECT_TRUE(lua.script(R"(
+        local Validation = require('lua/core/framework/scope_requirement/validation')
+        return pcall(Requires, Validation:New(Orchestrator, Orchestrator.GetScope()):ToBeEnabled())
+    )").get<bool>());
+}

@@ -38,6 +38,9 @@ if Context.orchestrator == nil then
     }
 end
 
+--- Scope.Describe(), mid-sentence.
+local function Describe(scope) return (Scope.Describe(scope):gsub("^%u", string.lower)) end
+
 local function ErrorHandler(err)
     if type(err) ~= "table" then
         err = GenericError(tostring(err))
@@ -414,6 +417,14 @@ function Orchestrator.Generate()
         end
     end
     Context.orchestrator.scope = nil
+    for _, d in ipairs(Context.orchestrator.dependencies) do
+        if d.kind == "run" and (d.from.sequence ~= d.to.sequence or d.from.test ~= d.to.test) then
+            error(GenerationError(string.format(
+                "ToBeEnabled() only applies to the current scope, but %s asks it of %s. Use "
+                    .. "Requires(Test():ToBeEnabled()) in a test, Requires(Sequence():ToBeEnabled()) in a sequence body.",
+                Describe(d.from), Describe(d.to))))
+        end
+    end
     local edges = { first = { sequence = nil, tests = {} }, last = { sequence = nil, tests = {} } }
 
     for _, requirement in ipairs(Context.orchestrator.order_requirements) do
@@ -683,9 +694,6 @@ function Orchestrator.SetValue(scope, name, value)
     Context.orchestrator.values[scope.sequence][scope.test][name] = value
 end
 
---- Scope.Describe(), mid-sentence.
-local function Describe(scope) return (Scope.Describe(scope):gsub("^%u", string.lower)) end
-
 function Orchestrator.GetValue(scope, name)
     -- The host disables the readers generation saw; any other read of a disabled scope is a bug of the product.
     if Context.info.stage ~= Stage.generation and Orchestrator.HasScope(scope) and not IsScopeEnabled(scope) then
@@ -703,7 +711,7 @@ end
 
 --- Record that @p from depends on @p to, once. Nothing is recorded outside a scope, nor a scope reading its own
 --- value.
----@param kind string "value"
+---@param kind string "value" (reads a value of) or "run" (to itself: the scope is mandatory)
 ---@param name any The value read, for "value"; kept as a string
 function Orchestrator.AddDependency(from, to, kind, name)
     if from == nil then return end

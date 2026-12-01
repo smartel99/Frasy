@@ -80,6 +80,11 @@ local function CountsAsPassed(requirement)
                or result == ScopeResult.Value.Incomplete
 end
 
+function ScopeRequirement:ToBeEnabled()
+    -- Checked at generation; a running scope is enabled.
+    return RuntimeRequirement:New(function() return true end)
+end
+
 function ScopeRequirement:ToPass()
     return RuntimeRequirement:New(function() return CountsAsPassed(self) end,
         string.format("%s has not passed", Describe(self.scope)))

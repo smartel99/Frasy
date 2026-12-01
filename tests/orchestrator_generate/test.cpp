@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 // =============================================================================
@@ -581,4 +582,69 @@ TEST_F(GenerateTest, Dependencies_TargetCopied)
     )");
     generate();
     EXPECT_EQ(dependencies(), Edges{"B/Use -> A/Ref value:ref"});
+}
+
+// =============================================================================
+// Dependencies — ToBeEnabled() on the current scope, recorded as a "run" edge to itself, without ordering
+// =============================================================================
+
+TEST_F(GenerateTest, Dependencies_RunSelfEdges)
+{
+    lua.script(R"(
+        Sequence("A", function()
+            Requires(Sequence():ToBeEnabled())
+            Test("T", function() Requires(Test():ToBeEnabled()) end)
+            Test("Named", function() Requires(Test("Named"):ToBeEnabled()) end)
+        end)
+        Sequence("B", function()
+            Requires(Sequence("B"):ToBeEnabled())
+            Test("T", function() end)
+        end)
+    )");
+    generate();
+    EXPECT_EQ(dependencies(), (Edges{"A -> A run:nil", "A/Named -> A/Named run:nil", "A/T -> A/T run:nil",
+                                     "B -> B run:nil"}));
+    EXPECT_EQ(lua.script("return #Context.orchestrator.order_requirements").get<int>(), 0);
+}
+
+TEST_F(GenerateTest, Dependencies_RunAndValueKeptApart)
+{
+    lua.script(s_source);
+    lua.script(R"(
+        Sequence("B", function()
+            Test("Use", function()
+                Requires(Test():ToBeEnabled())
+                Requires(Test():ToBeEnabled())
+                Sequence("A"):Test("Ref"):Value("ref")
+            end)
+        end)
+    )");
+    generate();
+    EXPECT_EQ(dependencies(), (Edges{"B/Use -> A/Ref value:ref", "B/Use -> B/Use run:nil"}));
+}
+
+TEST_F(GenerateTest, ToBeEnabled_OtherScopeFailsGeneration)
+{
+    const std::pair<const char*, const char*> cases[] = {
+      {R"(Test("Use", function() Requires(Sequence("A"):Test("Ref"):ToBeEnabled()) end))",
+       R"(but test "Use" of sequence "B" asks it of test "Ref" of sequence "A".)"},
+      {R"(Test("Use", function() Requires(Sequence():ToBeEnabled()) end))",
+       R"(but test "Use" of sequence "B" asks it of sequence "B".)"},
+      {R"(Requires(Sequence("A"):ToBeEnabled()) Test("Use", function() end))",
+       R"(but sequence "B" asks it of sequence "A".)"},
+    };
+    for (const auto& [body, expected] : cases) {
+        SCOPED_TRACE(body);
+        resetOrchestrator();
+        lua.script(s_source);
+        lua.script(std::string("Sequence('B', function() ") + body + " end)");
+        auto result = lua.safe_script("Orchestrator.Generate()", sol::script_pass_on_error);
+        ASSERT_FALSE(result.valid());
+        const std::string what = lua.script(R"(
+            local ok, err = pcall(Orchestrator.Generate)
+            return type(err) == 'table' and tostring(err.what) or tostring(err)
+        )").get<std::string>();
+        EXPECT_NE(what.find("ToBeEnabled() only applies to the current scope, "), std::string::npos) << what;
+        EXPECT_NE(what.find(expected), std::string::npos) << what;
+    }
 }

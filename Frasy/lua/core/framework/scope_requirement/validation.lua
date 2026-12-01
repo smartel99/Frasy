@@ -66,6 +66,11 @@ function ScopeRequirement:HasPassed()
     return true
 end
 
+function ScopeRequirement:ToBeEnabled()
+    -- Checked at generation; a running scope is enabled.
+    return RuntimeRequirement:New(function() return true end)
+end
+
 function ScopeRequirement:ToPass()
     -- Order requirement are ignore when validating
     return RuntimeRequirement:New(function() return true end)
