@@ -55,17 +55,24 @@ void Log::Init(bool useStderr, bool silent)
     // %n -> Name of the logger
     // %v -> Message
     spdlog::set_pattern("%^[%T] %n: %v%$");
-    s_sinks = std::make_shared<decltype(s_sinks)::element_type>();
+    // Only the sinks of a previous call: those added with AddSink() stay. Released before the new file sink opens, as
+    // Windows can't rename an open file and it rotates on open.
+    for (const auto& sink : s_initSinks) {
+        s_sinks->remove_sink(sink);
+    }
+    s_initSinks.clear();
 
     if (!silent) {
         if (useStderr) {
             auto stderrSink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
             stderrSink->set_pattern("%^%L[%T.%e] %n: %v%$");
+            s_initSinks.push_back(stderrSink);
             s_sinks->add_sink(stderrSink);
         }
         else {
             auto stdSink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
             stdSink->set_pattern("%^%L[%T.%e] %n: %v%$");
+            s_initSinks.push_back(stdSink);
             s_sinks->add_sink(stdSink);
         }
     }
@@ -89,6 +96,7 @@ void Log::Init(bool useStderr, bool silent)
 "}";
     // clang-format on
     rotatingFileSink->set_pattern(pattern);
+    s_initSinks.push_back(rotatingFileSink);
     s_sinks->add_sink(rotatingFileSink);
 
     auto logger = GetLogger(s_coreLoggerName);
