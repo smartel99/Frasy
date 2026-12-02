@@ -30,14 +30,17 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <string>
+#include <thread>
+#include <utility>
 
 #ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
 #endif
 #ifndef NOMINMAX
-#define NOMINMAX
+#    define NOMINMAX
 #endif
 #include <Windows.h>
 
@@ -68,10 +71,10 @@ struct ProfileEvent {
     std::chrono::microseconds       minTime   = std::chrono::microseconds((std::numeric_limits<int64_t>::max)());
     std::chrono::microseconds       maxTime   = std::chrono::microseconds((std::numeric_limits<int64_t>::min)());
     std::chrono::microseconds       avgTime   = std::chrono::microseconds(0);
-    std::deque<ProfileEventMarkers> history; //! Need fast insert/erase on front and back + pointer stability.
+    std::deque<ProfileEventMarkers> history;    //! Need fast insert/erase on front and back + pointer stability.
 
     ProfileEvent*           parent = nullptr;
-    std::list<ProfileEvent> childs; //! List because of constant insertion at end + pointer stability.
+    std::list<ProfileEvent> childs;    //! List because of constant insertion at end + pointer stability.
 };
 
 class ProfilerDetails {
@@ -83,18 +86,22 @@ public:
     std::chrono::microseconds getTotalTime() const
     {
         return std::accumulate(
-            m_events.begin(),
-            m_events.end(),
-            std::chrono::microseconds(0),
-            [](std::chrono::microseconds tot, const ProfileEvent& event) { return tot + event.totalTime; });
+          m_events.begin(),
+          m_events.end(),
+          std::chrono::microseconds(0),
+          [](std::chrono::microseconds tot, const ProfileEvent& event) { return tot + event.totalTime; });
     }
 
-    void reset() { m_events.clear(); }
+    void reset()
+    {
+        m_events.clear();
+        m_activeEvent = nullptr;    // Pointed into m_events.
+    }
 
 private:
     friend class Profiler;
     ProfileEvent*           m_activeEvent = nullptr;
-    std::list<ProfileEvent> m_events; //! List because of constant insertion at end + pointer stability.
+    std::list<ProfileEvent> m_events;    //! List because of constant insertion at end + pointer stability.
     std::thread::id         m_threadId = std::this_thread::get_id();
 
 #if defined(__cpp_lib_formatters) && __cpp_lib_formatters >= 202302L
@@ -123,18 +130,36 @@ public:
         return s_instance;
     }
 
-    void reset() { m_events.clear(); }
-    void reset(std::thread::id id) { m_events[id].reset(); }
+    void reset()
+    {
+        std::lock_guard lock(m_mutex);
+        m_events.clear();
+    }
+    void reset(std::thread::id id)
+    {
+        std::lock_guard lock(m_mutex);
+        if (const auto it = m_events.find(id); it != m_events.end()) { it->second.reset(); }
+    }
     void enable() { m_enabled = true; }
     void disable() { m_enabled = false; }
     bool isEnabled() const { return m_enabled; }
 
-    const std::map<std::thread::id, ProfilerDetails>& getEvents() const { return m_events; }
+    /**
+     * @brief Read the events, by thread, under the profiler's lock: reporting threads wait until @p reader returns.
+     * Don't call the profiler from @p reader (deadlock), nor keep references to the events past a reset().
+     */
+    template<typename Reader>
+    decltype(auto) read(Reader&& reader) const
+    {
+        std::lock_guard lock(m_mutex);
+        return std::forward<Reader>(reader)(std::as_const(m_events));
+    }
 
     void reportCallEvent(const ProfileEventHeader& header)
     {
         if (!m_enabled) { return; }
-        auto isEvent = [&header](const ProfileEvent& event) { return event.header == header; };
+        std::lock_guard lock(m_mutex);
+        auto            isEvent = [&header](const ProfileEvent& event) { return event.header == header; };
 
         auto  id     = std::this_thread::get_id();
         auto& events = m_events[id];
@@ -170,7 +195,8 @@ public:
     void reportReturnEvent([[maybe_unused]] const ProfileEventHeader& header)
     {
         if (!m_enabled) { return; }
-        auto id = std::this_thread::get_id();
+        std::lock_guard lock(m_mutex);
+        auto            id = std::this_thread::get_id();
 
         auto& event = m_events[id];
         if (event.m_activeEvent == nullptr) {
@@ -180,7 +206,7 @@ public:
 
         ++event.m_activeEvent->hitCount;
         auto& marker = event.m_activeEvent->history.back();
-        marker.end = std::chrono::steady_clock::now();
+        marker.end   = std::chrono::steady_clock::now();
         marker.delta = std::chrono::duration_cast<std::chrono::microseconds>(marker.end - marker.start);
         event.m_activeEvent->totalTime += marker.delta;
         event.m_activeEvent->minTime = (std::min)(event.m_activeEvent->minTime, marker.delta);
@@ -208,14 +234,17 @@ public:
     static bool sortByTotalTimeDesc(const ProfileEvent& a, const ProfileEvent& b) { return a.totalTime > b.totalTime; }
 
     void setSortFunction(
-        const std::function<bool(const ProfileEvent&, const ProfileEvent&)>& func = sortByTotalTimeDesc)
+      const std::function<bool(const ProfileEvent&, const ProfileEvent&)>& func = sortByTotalTimeDesc)
     {
         BR_ASSERT(func, "Function is not callable");
+        std::lock_guard lock(m_mutex);
         m_sortFunction = func;
     }
 
 private:
-    std::atomic_bool                           m_enabled = false;
+    std::atomic_bool m_enabled = false;
+    //! Guards m_events and m_sortFunction: Lua threads report while the UI reads.
+    mutable std::mutex                         m_mutex;
     std::map<std::thread::id, ProfilerDetails> m_events;
 
     std::function<bool(const ProfileEvent&, const ProfileEvent&)> m_sortFunction = sortByTotalTimeDesc;
@@ -226,7 +255,7 @@ private:
 class ProfileEventMarker {
 public:
     ProfileEventMarker(std::string name, std::string source, int line)
-        : m_header{std::move(name), std::move(source), line}
+    : m_header {std::move(name), std::move(source), line}
     {
         Profiler::get().reportCallEvent(m_header);
     }
@@ -236,7 +265,7 @@ public:
 private:
     ProfileEventHeader m_header;
 };
-} // namespace Frasy
+}    // namespace Frasy
 
 #define FRASY_PROFILE 1
 

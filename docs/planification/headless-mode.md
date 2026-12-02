@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
         cpptrace::register_terminate_handler();
         cpptrace::absorb_trace_exceptions(true);
         Brigerad::Log::Init();
-        Brigerad::_internalDoNotUse::initExceptionHandling();
+        Brigerad::_internalDoNotUse::initExceptionHandling(!cliArgs.headless);
         BR_PROFILE_END_SESSION();
 
         auto app = Brigerad::CreateApplication(argc, argv);

@@ -77,11 +77,10 @@ void MainApplicationLayer::onAttach()
     if (cliArgs.mcpPort >= 0) {
         auto* provider = Interpreter::Get().getProductProvider();
         if (provider) {
-            m_mcpHttpServer = std::make_unique<McpHttpServerLayer>(
-              cliArgs.mcpPort, m_orchestrator, m_canOpen, *provider);
-            m_mcpHttpServer->setProductCallbacks(
-              [this]() { return getActiveProduct(); },
-              [this](const std::string& name) { return loadProduct(name); });
+            m_mcpHttpServer =
+              std::make_unique<McpHttpServerLayer>(cliArgs.mcpPort, m_orchestrator, m_canOpen, *provider);
+            m_mcpHttpServer->setProductCallbacks([this]() { return getActiveProduct(); },
+                                                 [this](const std::string& name) { return loadProduct(name); });
             m_mcpHttpServer->onAttach();
             BR_LOG_INFO("APP", "MCP HTTP server started on port {}", m_mcpHttpServer->getListeningPort());
         }
@@ -254,6 +253,8 @@ void MainApplicationLayer::renderAbout()
 
 void MainApplicationLayer::renderProfiler()
 {
+    bool                           resetAll = false;
+    std::optional<std::thread::id> resetThread;
     if (!ImGui::Begin("Lua Profiler", &m_renderProfiler)) { goto skip_render; }
 
     if (bool enabled = Profiler::get().isEnabled(); ImGui::Checkbox("Enabled", &enabled)) {
@@ -264,38 +265,44 @@ void MainApplicationLayer::renderProfiler()
     }
 
     ImGui::SameLine();
-    if (ImGui::Button("Reset All")) {
-        Profiler&  profiler   = Profiler::get();
-        const bool wasEnabled = profiler.isEnabled();
-        profiler.disable();
-        profiler.reset();
-        if (wasEnabled) { profiler.enable(); }
-        m_profileGraphPopups.clear();
-    }
+    resetAll = ImGui::Button("Reset All");
 
     ImGui::SameLine();
     if (ImGui::Button("Dump Trace")) { DumpProfileEvents(); }
 
-    if (!ImGui::BeginTabBar("profiler_threads")) { return; }
-    for (auto&& [id, details] : Profiler::get().getEvents()) {
-        renderProfilerTable(id, details);
+    if (ImGui::BeginTabBar("profiler_threads")) {
+        // Under the profiler's lock, as Lua threads report into these events. Resets wait until it's released.
+        Profiler::get().read([&](const auto& threads) {
+            for (auto&& [id, details] : threads) {
+                if (auto requested = renderProfilerTable(id, details)) { resetThread = requested; }
+            }
+            ImGui::EndTabBar();
+            renderProfilerGraphs();
+        });
     }
-    ImGui::EndTabBar();
 
-    renderProfilerGraphs();
+    if (resetAll) { Profiler::get().reset(); }
+    else if (resetThread) {
+        Profiler::get().reset(*resetThread);
+    }
+    if (resetAll || resetThread) {
+        m_profileGraphPopups.clear();    // They point into the events.
+    }
 
 skip_render:
     ImGui::End();
 }
 
-void MainApplicationLayer::renderProfilerTable(const std::thread::id& id, const ProfilerDetails& details)
+std::optional<std::thread::id> MainApplicationLayer::renderProfilerTable(const std::thread::id& id,
+                                                                         const ProfilerDetails& details)
 {
     bool        isTabActive = ImGui::BeginTabItem(details.label().c_str());
     const auto& events      = details.getEvents();
     std::string threadId    = std::format("Thread {}", id);
 
     float totalTime      = static_cast<float>(details.getTotalTime().count());
-    auto  onHoverTooltip = [&threadId, &totalTime, &top = events.front()] {
+    auto  onHoverTooltip = [&threadId, &totalTime, &events] {
+        const auto& top = events.front();
         ImGui::BeginTooltip();
         ImGui::PushTextWrapPos(800.0f);
         ImGui::Text(threadId.c_str());
@@ -309,104 +316,91 @@ void MainApplicationLayer::renderProfilerTable(const std::thread::id& id, const 
     };
 
     if (ImGui::IsItemHovered() && !events.empty()) { onHoverTooltip(); }
-    if (!isTabActive) { return; }
+    if (!isTabActive) { return std::nullopt; }
 
     if (!ImGui::BeginTabBar(details.label().c_str())) {
-        ImGui::EndTabItem(); // details.label tab item.
-        return;
+        ImGui::EndTabItem();    // details.label tab item.
+        return std::nullopt;
     }
     isTabActive = ImGui::BeginTabItem(threadId.c_str());
     if (ImGui::IsItemHovered() && !events.empty()) { onHoverTooltip(); }
     if (!isTabActive) {
-        ImGui::EndTabItem(); // details.label tab item.
-        ImGui::EndTabBar();  // Threads tab bar.
-        return;
+        ImGui::EndTabItem();    // details.label tab item.
+        ImGui::EndTabBar();     // Threads tab bar.
+        return std::nullopt;
     }
-    if (ImGui::Button(std::format("Reset##{}", id).c_str())) {
-        Profiler& profiler = Profiler::get();
-        profiler.disable();
-        profiler.reset();
-        profiler.enable();
-        m_profileGraphPopups.clear();
-    }
+    // Requested only: the profiler is locked while this renders.
+    const bool reset = ImGui::Button(std::format("Reset##{}", id).c_str());
     ImGui::Text("Total time: %fus", totalTime);
 
     float indent = 0.0f;
     Widget::Table(std::format("profile events##{}", id), 8)
-        .ColumnHeader("Name")
-        .ColumnHeader("Hit Count")
-        .ColumnHeader("Total Time")
-        .ColumnHeader("Average Time")
-        .ColumnHeader("Source", ImGuiTableColumnFlags_DefaultHide)
-        .ColumnHeader("Min Time")
-        .ColumnHeader("Max Time")
-        .ColumnHeader("Graph")
-        .ScrollFreeze()
-        .FinishHeader()
-        .Content(events,
-                 [this, &indent, &totalTime](Widget::Table&, const ProfileEvent& event) -> void {
-                     renderProfilerTableRow(event, totalTime, indent);
-                 });
+      .ColumnHeader("Name")
+      .ColumnHeader("Hit Count")
+      .ColumnHeader("Total Time")
+      .ColumnHeader("Average Time")
+      .ColumnHeader("Source", ImGuiTableColumnFlags_DefaultHide)
+      .ColumnHeader("Min Time")
+      .ColumnHeader("Max Time")
+      .ColumnHeader("Graph")
+      .ScrollFreeze()
+      .FinishHeader()
+      .Content(events, [this, &indent, &totalTime](Widget::Table&, const ProfileEvent& event) -> void {
+          renderProfilerTableRow(event, totalTime, indent);
+      });
     ImGui::EndTabItem();
     ImGui::EndTabBar();
     ImGui::EndTabItem();
+    return reset ? std::optional(id) : std::nullopt;
 }
 
 void MainApplicationLayer::renderProfilerTableRow(const ProfileEvent& event, float totalTime, float indent)
 {
     bool renderChilds = false;
     Widget::Table::CellContent(
-        [&renderChilds, &indent](const std::string& name, bool hasChilds) -> void {
-            if (indent != 0.0f) { ImGui::Indent(indent); }
-            if (!hasChilds) { ImGui::Text(name.c_str()); }
-            else {
-                const auto& bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
-                ImGui::PushStyleColor(ImGuiCol_Header, bg);
-                ImGui::PushStyleColor(ImGuiCol_HeaderActive, bg);
-                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, bg);
-                ImGui::PushID(static_cast<const void*>(name.c_str()));
-                if (ImGui::CollapsingHeader(name.c_str())) { renderChilds = true; }
-                ImGui::PopID();
-                ImGui::PopStyleColor(3);
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::BeginTooltip();
-                ImGui::PushTextWrapPos(800.0f);
-                ImGui::Text(name.c_str());
-                ImGui::PopTextWrapPos();
-                ImGui::EndTooltip();
-            }
-            if (indent != 0.0f) { ImGui::Unindent(indent); }
-        },
-        event.header.name,
-        !event.childs.empty());
+      [&renderChilds, &indent](const std::string& name, bool hasChilds) -> void {
+          if (indent != 0.0f) { ImGui::Indent(indent); }
+          if (!hasChilds) { ImGui::TextUnformatted(name.c_str()); }
+          else {
+              const auto& bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+              ImGui::PushStyleColor(ImGuiCol_Header, bg);
+              ImGui::PushStyleColor(ImGuiCol_HeaderActive, bg);
+              ImGui::PushStyleColor(ImGuiCol_HeaderHovered, bg);
+              ImGui::PushID(static_cast<const void*>(name.c_str()));
+              if (ImGui::CollapsingHeader(name.c_str())) { renderChilds = true; }
+              ImGui::PopID();
+              ImGui::PopStyleColor(3);
+          }
+          if (ImGui::IsItemHovered()) {
+              ImGui::BeginTooltip();
+              ImGui::PushTextWrapPos(800.0f);
+              ImGui::TextUnformatted(name.c_str());
+              ImGui::PopTextWrapPos();
+              ImGui::EndTooltip();
+          }
+          if (indent != 0.0f) { ImGui::Unindent(indent); }
+      },
+      event.header.name,
+      !event.childs.empty());
     Widget::Table::CellContentTextTooltip("{}", event.hitCount);
     Widget::Table::CellContentTextWrapped(
-        "{:0.2}% ({})",
-        (static_cast<float>(event.totalTime.count()) / totalTime) * 100.0f,
-        event.totalTime);
+      "{:0.2}% ({})", (static_cast<float>(event.totalTime.count()) / totalTime) * 100.0f, event.totalTime);
     Widget::Table::CellContentTextWrapped(
-        "{:0.2}% ({})",
-        (static_cast<float>(event.avgTime.count()) / totalTime) * 100.0f,
-        event.avgTime);
+      "{:0.2}% ({})", (static_cast<float>(event.avgTime.count()) / totalTime) * 100.0f, event.avgTime);
     Widget::Table::CellContentTextTooltip("{}:{}", event.header.source, event.header.currentLine);
     Widget::Table::CellContentTextWrapped(
-        "{:0.2}% ({})",
-        (static_cast<float>(event.minTime.count()) / totalTime) * 100.0f,
-        event.minTime);
+      "{:0.2}% ({})", (static_cast<float>(event.minTime.count()) / totalTime) * 100.0f, event.minTime);
     Widget::Table::CellContentTextWrapped(
-        "{:0.2}% ({})",
-        (static_cast<float>(event.maxTime.count()) / totalTime) * 100.0f,
-        event.maxTime);
+      "{:0.2}% ({})", (static_cast<float>(event.maxTime.count()) / totalTime) * 100.0f, event.maxTime);
 
     Widget::Table::CellContent(
-        [this](const ProfileEvent* event) {
-            std::string graphWindowLabel = std::format("Graph##{}", reinterpret_cast<std::uintptr_t>(event));
-            if (ImGui::Button(graphWindowLabel.c_str())) {
-                m_profileGraphPopups.emplace_back(std::move(graphWindowLabel), event, true);
-            }
-        },
-        &event);
+      [this](const ProfileEvent* event) {
+          std::string graphWindowLabel = std::format("Graph##{}", reinterpret_cast<std::uintptr_t>(event));
+          if (ImGui::Button(graphWindowLabel.c_str())) {
+              m_profileGraphPopups.emplace_back(std::move(graphWindowLabel), event, true);
+          }
+      },
+      &event);
 
     if (renderChilds) {
         indent += ImGui::GetStyle().IndentSpacing;
@@ -441,26 +435,25 @@ void MainApplicationLayer::renderProfilerGraphs()
                                   ImPlotAxisFlags_AutoFit);
 
                 ImPlot::PlotScatterG(
-                    "History",
-                    [](int idx, void* data) -> ImPlotPoint {
-                        auto& event = *static_cast<ProfileEventInfo*>(data);
-                        try {
-                            const auto& [start, end, delta] = event.event->history.at(idx);
-                            return {event.displayAsSamples
-                                        ? static_cast<double>(idx)
-                                        : static_cast<double>(
-                                              std::chrono::duration_cast<std::chrono::milliseconds>(
-                                                  start.time_since_epoch())
-                                              .count()) /
-                                          1'000,
-                                    static_cast<double>(delta.count())};
-                        }
-                        catch (std::exception&) {
-                            return {0, 0};
-                        }
-                    },
-                    &event,
-                    static_cast<int>(event.event->history.size()));
+                  "History",
+                  [](int idx, void* data) -> ImPlotPoint {
+                      auto& event = *static_cast<ProfileEventInfo*>(data);
+                      try {
+                          const auto& [start, end, delta] = event.event->history.at(idx);
+                          return {event.displayAsSamples
+                                    ? static_cast<double>(idx)
+                                    : static_cast<double>(
+                                        std::chrono::duration_cast<std::chrono::milliseconds>(start.time_since_epoch())
+                                          .count()) /
+                                        1'000,
+                                  static_cast<double>(delta.count())};
+                      }
+                      catch (std::exception&) {
+                          return {0, 0};
+                      }
+                  },
+                  &event,
+                  static_cast<int>(event.event->history.size()));
 
                 double average = static_cast<double>(event.event->avgTime.count());
                 ImPlot::PlotInfLines("Average", &average, 1, ImPlotInfLinesFlags_Horizontal);
@@ -478,10 +471,10 @@ void MainApplicationLayer::PresetControlRoomOptions()
 {
     if (m_noMove) { ImGui::SetNextWindowDockID(ImGui::GetWindowDockID()); }
 
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | //
-                             ImGuiWindowFlags_NoResize |   //
-                             ImGuiWindowFlags_NoMove |     //
-                             ImGuiWindowFlags_NoNavFocus | //
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar |    //
+                             ImGuiWindowFlags_NoResize |      //
+                             ImGuiWindowFlags_NoMove |        //
+                             ImGuiWindowFlags_NoNavFocus |    //
                              ImGuiWindowFlags_NoCollapse;
 
     // Put in front of main window for first initialization
@@ -528,7 +521,7 @@ namespace {
 
 nlohmann::json eventStackTrace(const ProfileEvent& event)
 {
-    auto j = nlohmann::json{{"name", event.header.name}};
+    auto j = nlohmann::json {{"name", event.header.name}};
     if (event.parent != nullptr) { j["parent"] = std::format("{}", reinterpret_cast<std::uintptr_t>(event.parent)); }
     return j;
 }
@@ -538,14 +531,14 @@ void addEventToJson(nlohmann::json& j, const ProfileEvent& event, const std::thr
     auto frameId              = std::format("{}", reinterpret_cast<std::uintptr_t>(&event));
     j["stackFrames"][frameId] = eventStackTrace(event);
     for (auto&& marker : event.history) {
-        j["traceEvents"] += nlohmann::json{
-            {"name", event.header.name},
-            {"ph", "X"},
-            {"pid", 0},
-            {"tid", std::hash<std::thread::id>{}(threadId)},
-            {"sf", frameId},
-            {"ts", std::chrono::duration_cast<std::chrono::microseconds>(marker.start.time_since_epoch()).count()},
-            {"dur", marker.delta.count()},
+        j["traceEvents"] += nlohmann::json {
+          {"name", event.header.name},
+          {"ph", "X"},
+          {"pid", 0},
+          {"tid", std::hash<std::thread::id> {}(threadId)},
+          {"sf", frameId},
+          {"ts", std::chrono::duration_cast<std::chrono::microseconds>(marker.start.time_since_epoch()).count()},
+          {"dur", marker.delta.count()},
         };
     }
 
@@ -557,29 +550,31 @@ void addEventToJson(nlohmann::json& j, const ProfileEvent& event, const std::thr
 nlohmann::json profilerMetadata(const ProfilerDetails& details)
 {
     // Metadata for this thread.
-    return nlohmann::json{
-        {"name", "thread_name"},
-        {"ph", "M"},
-        {"pid", 0},
-        {"tid", std::hash<std::thread::id>{}(details.threadId())},
-        {"args", nlohmann::json{"name", details.label()}},
+    return nlohmann::json {
+      {"name", "thread_name"},
+      {"ph", "M"},
+      {"pid", 0},
+      {"tid", std::hash<std::thread::id> {}(details.threadId())},
+      {"args", nlohmann::json {"name", details.label()}},
     };
 }
-} // namespace
+}    // namespace
 
 void MainApplicationLayer::DumpProfileEvents()
 {
-    nlohmann::json j = nlohmann::json{
-        {"otherData", nlohmann::json{}},
-        {"traceEvents", nlohmann::json::array()},
-        {"stackFrames", nlohmann::json{}},
+    nlohmann::json j = nlohmann::json {
+      {"otherData", nlohmann::json {}},
+      {"traceEvents", nlohmann::json::array()},
+      {"stackFrames", nlohmann::json {}},
     };
-    for (auto&& [id, profiler] : Profiler::get().getEvents()) {
-        j["traceEvents"] += profilerMetadata(profiler);
-        for (auto&& event : profiler.getEvents()) {
-            addEventToJson(j, event, profiler.threadId());
+    Profiler::get().read([&j](const auto& threads) {
+        for (auto&& [id, profiler] : threads) {
+            j["traceEvents"] += profilerMetadata(profiler);
+            for (auto&& event : profiler.getEvents()) {
+                addEventToJson(j, event, profiler.threadId());
+            }
         }
-    }
+    });
     std::ofstream file = std::ofstream("profile_events.json");
     file << j.dump();
 }
@@ -599,4 +594,4 @@ void MainApplicationLayer::setSequenceEnable(const std::string& sequence, bool e
     m_orchestrator.setSequenceEnable(sequence, enable);
 }
 
-} // namespace Frasy
+}    // namespace Frasy

@@ -115,6 +115,11 @@ The profiler adds overhead to every function call due to the Lua debug hook. Dur
 execution this is negligible (microseconds per call), but for extremely tight loops with
 millions of iterations it could be noticeable.
 
+Every profiled thread shares one lock with this panel, C++ threads included (CANopen, SDO, serial).
+While the profiler is enabled, they wait while the panel draws (Graph popups the longest) and while
+"Dump Trace" writes its file. Close the panel, or disable the profiler, when measuring timing
+sensitive code.
+
 The profiler is always enabled when the application is running. Use "Reset All" before a
 profiling run to get clean data.
 

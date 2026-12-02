@@ -17,9 +17,9 @@
 /* Includes */
 #    include "can_open_viewer.h"
 #    include "device_viewer.h"
+#    include "impedance_analyzer.h"
 #    include "log_window.h"
 #    include "mcp_http_server_layer.h"
-#    include "impedance_analyzer.h"
 #    include "result_analyzer.h"
 #    include "result_viewer.h"
 #    include "test_viewer.h"
@@ -30,6 +30,8 @@
 #    include <Brigerad.h>
 #    include <Brigerad/Renderer/Texture.h>
 
+#    include <optional>
+#    include <thread>
 #    include <vector>
 
 
@@ -87,7 +89,9 @@ protected:
 
     void renderAbout();
     void renderProfiler();
-    void renderProfilerTable(const std::thread::id& id, const ProfilerDetails& details);
+    /// @return The thread whose reset was requested, if any. Called under the profiler's lock: the caller resets.
+    [[nodiscard]] std::optional<std::thread::id> renderProfilerTable(const std::thread::id& id,
+                                                                     const ProfilerDetails& details);
     void renderProfilerTableRow(const ProfileEvent& event, float totalTime, float indent = 0.0f);
     void renderProfilerGraphs();
 
@@ -101,13 +105,13 @@ protected:
     bool m_renderProfiler = false;
     bool m_noMove         = true;
 
-    std::unique_ptr<LogWindow>            m_logWindow      = nullptr;
-    std::unique_ptr<DeviceViewer>         m_deviceViewer   = nullptr;
-    std::unique_ptr<CanOpenViewer::Layer> m_canOpenViewer  = nullptr;
-    std::unique_ptr<ResultViewer>         m_resultViewer   = nullptr;
-    std::unique_ptr<ResultAnalyzer>       m_resultAnalyzer = nullptr;
-    std::unique_ptr<TestViewer>           m_testViewer     = nullptr;
-    std::unique_ptr<ImpedanceAnalyzer>      m_impedanceAnalyzer = nullptr;
+    std::unique_ptr<LogWindow>            m_logWindow         = nullptr;
+    std::unique_ptr<DeviceViewer>         m_deviceViewer      = nullptr;
+    std::unique_ptr<CanOpenViewer::Layer> m_canOpenViewer     = nullptr;
+    std::unique_ptr<ResultViewer>         m_resultViewer      = nullptr;
+    std::unique_ptr<ResultAnalyzer>       m_resultAnalyzer    = nullptr;
+    std::unique_ptr<TestViewer>           m_testViewer        = nullptr;
+    std::unique_ptr<ImpedanceAnalyzer>    m_impedanceAnalyzer = nullptr;
 
     Brigerad::Ref<Brigerad::Texture2D> m_run;
     Brigerad::Ref<Brigerad::Texture2D> m_runWarn;
