@@ -21,6 +21,8 @@ classDiagram
         #makeResultViewerVisible()
         #makeResultAnalyzerVisible()
         #makeTestViewerVisible()
+        #isAdminMode() bool
+        #requestAdminMode(onUnlock)
         #m_orchestrator Orchestrator
         #m_canOpen CanOpen
     }
@@ -38,7 +40,7 @@ classDiagram
 
 The framework handles:
 
-- The main menu bar (File, View, ?)
+- The main menu bar (File, View, Admin, ?)
 - Panel lifecycle and hotkey toggling (F2–F8)
 - Window docking and lock/unlock behavior
 - Popup rendering for Lua `Popup()` calls
@@ -131,7 +133,7 @@ void MyMainApplicationLayer::renderControlRoom()
 ## Adding Menu Items
 
 Override `appendToMainTabBar()` to inject custom menus into the main menu bar. Your menus
-appear between the built-in **View** and **?** menus.
+appear between the built-in **View** and **Admin** menus.
 
 ```cpp
 void MyMainApplicationLayer::appendToMainTabBar()
@@ -143,6 +145,43 @@ void MyMainApplicationLayer::appendToMainTabBar()
         if (ImGui::MenuItem("Export Results")) {
             // Custom export logic
         }
+        ImGui::EndMenu();
+    }
+}
+```
+
+---
+
+## Admin Mode
+
+Setup or debug features can be kept from operators behind the [admin mode](../panels/index.md#admin-mode):
+
+- `isAdminMode()` is true while it is unlocked.
+- `requestAdminMode(onUnlock)` asks for the password unless it is already unlocked, then calls `onUnlock`: in this
+  frame's or the next frame's render, outside any ImGui window, so it can focus a panel or open a popup. A cancelled
+  prompt drops it, and a second request replaces it.
+
+Both are for the UI thread only, not orchestrator callbacks.
+
+```cpp
+void MyMainApplicationLayer::onUpdate(Brigerad::Timestep ts)
+{
+    MainApplicationLayer::onUpdate(ts);
+    // isKeyPressed() is true for as long as the key is held: act on the press only.
+    const bool f10 = Brigerad::Input::isKeyPressed(Brigerad::KeyCode::F10);
+    if (f10 && !m_f10Held) {
+        if (isAdminMode()) { m_skipVerification = !m_skipVerification; }
+        else { requestAdminMode([this] { m_skipVerification = true; }); }
+    }
+    m_f10Held = f10;
+    // Off again once admin mode is locked.
+    if (!isAdminMode()) { m_skipVerification = false; }
+}
+
+void MyMainApplicationLayer::appendToMainTabBar()
+{
+    if (ImGui::BeginMenu("Tools")) {
+        if (ImGui::MenuItem("Calibrate DAQ")) { requestAdminMode([this] { startCalibration(); }); }
         ImGui::EndMenu();
     }
 }

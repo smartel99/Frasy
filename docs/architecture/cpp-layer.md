@@ -28,7 +28,7 @@ classDiagram
         class Interpreter {
             +static Get() Interpreter
             +getConfig() json
-            +saveConfig()
+            +saveConfig() bool
             #m_config json
         }
         class MainApplicationLayer {
@@ -37,6 +37,8 @@ classDiagram
             +onUpdate(Timestep)
             #renderControlRoom()*
             #appendToMainTabBar()*
+            #isAdminMode() bool
+            #requestAdminMode(onUnlock)
             #m_orchestrator Orchestrator
             #m_canOpen CanOpen
         }
@@ -169,7 +171,8 @@ void MyMainApplicationLayer::renderControlRoom() {
 
 ### `appendToMainTabBar()`
 
-Add custom items to the top menu bar alongside the built-in View and Help menus.
+Add custom items to the top menu bar, between the built-in View and Admin menus. `isAdminMode()` and
+`requestAdminMode()` keep setup features behind the [admin mode](../panels/index.md#admin-mode).
 
 ```cpp
 void MyMainApplicationLayer::appendToMainTabBar() {
