@@ -52,6 +52,8 @@ void MainApplicationLayer::onAttach()
     m_testViewer     = std::make_unique<TestViewer>();
     m_testViewer->SetInterface(this);
     m_impedanceAnalyzer = std::make_unique<ImpedanceAnalyzer>();
+    m_adminMode.emplace(Interpreter::Get().getConfig(), [] { return Interpreter::Get().saveConfig(); });
+    m_adminMenu = std::make_unique<AdminMenu>(*m_adminMode);
 
     bool  maximized = Interpreter::Get().getConfig().value("maximized", true);
     auto& window    = Interpreter::Get().getWindow();
@@ -155,6 +157,7 @@ void MainApplicationLayer::onImGuiRender()
         }
 
         appendToMainTabBar();
+        m_adminMenu->RenderMenu();
 
         if (ImGui::BeginMenu("?")) {
             if (ImGui::MenuItem("About")) { m_renderAbout = true; }
@@ -167,6 +170,7 @@ void MainApplicationLayer::onImGuiRender()
         if (m_renderAbout) { renderAbout(); }
         if (m_renderProfiler) { renderProfiler(); }
     }
+    m_adminMenu->RenderPopups();
 
     PresetControlRoomOptions();
     renderControlRoom();
@@ -597,6 +601,15 @@ void MainApplicationLayer::setTestEnable(const std::string& sequence, const std:
 void MainApplicationLayer::setSequenceEnable(const std::string& sequence, bool enable)
 {
     m_orchestrator.setSequenceEnable(sequence, enable);
+}
+
+void MainApplicationLayer::requestAdminMode(std::function<void()> onUnlock)
+{
+    if (!m_adminMenu) {
+        BR_APP_WARN("Admin mode requested before MainApplicationLayer::onAttach(), ignored.");
+        return;
+    }
+    m_adminMenu->Request(std::move(onUnlock));
 }
 
 } // namespace Frasy
