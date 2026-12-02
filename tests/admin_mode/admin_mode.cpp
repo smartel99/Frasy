@@ -2,7 +2,6 @@
  * @file    admin_mode.cpp
  * @brief   Unit tests for the admin mode: hashing, default password, stored hash, password change.
  */
-#include <Brigerad/Core/Log.h>
 #include <gtest/gtest.h>
 #include <utils/admin_mode.h>
 
@@ -17,27 +16,15 @@ using Frasy::Sha256Hex;
 namespace {
 const std::string s_key {AdminMode::s_configKey};
 
-/// The code under test logs; initialising twice in one process makes the file sink fail.
-void initLogOnce()
-{
-    static const bool s_initialised = [] {
-        Brigerad::Log::Init(false, true);
-        return true;
-    }();
-    (void)s_initialised;
-}
-
 class AdminModeTest : public ::testing::Test {
 protected:
-    void SetUp() override { initLogOnce(); }
-
     nlohmann::json m_config = nlohmann::json::object();
     int            m_saves  = 0;
     bool           m_saveOk = true;
     AdminMode      m_admin {m_config, [this] {
-        ++m_saves;
-        return m_saveOk;
-    }};
+                           ++m_saves;
+                           return m_saveOk;
+                       }};
 };
 }    // namespace
 
@@ -52,7 +39,7 @@ TEST(Sha256, KnownVectors)
 // UTF-8 bytes, as the docs' PowerShell recipe hashes them: "é" is C3 A9.
 TEST(Sha256, NonAscii)
 {
-    EXPECT_EQ(Sha256Hex("\xC3\xA9"),"4a99557e4033c3539de2eb65472017cad5f9557f7a0625a09f1c3f6e2ba69c4c");
+    EXPECT_EQ(Sha256Hex("\xC3\xA9"), "4a99557e4033c3539de2eb65472017cad5f9557f7a0625a09f1c3f6e2ba69c4c");
 }
 
 // The whole view is hashed, not up to the first NUL.
@@ -95,7 +82,9 @@ TEST_F(AdminModeTest, StoredHashReplacesDefault)
 TEST_F(AdminModeTest, StoredHashIgnoresCase)
 {
     auto hash = Sha256Hex("bench");
-    for (auto& c : hash) { c = static_cast<char>(std::toupper(static_cast<unsigned char>(c))); }
+    for (auto& c : hash) {
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
     m_config[s_key] = hash;
     EXPECT_TRUE(m_admin.Unlock("bench"));
 }
@@ -207,7 +196,6 @@ TEST_F(AdminModeTest, ThrowingSaveKeepsPreviousPassword)
 
 TEST(AdminModeConfig, NullRootBecomesObject)
 {
-    initLogOnce();
     nlohmann::json config;
     AdminMode      admin {config};
     ASSERT_TRUE(admin.Unlock(AdminMode::s_defaultPassword));
@@ -218,7 +206,6 @@ TEST(AdminModeConfig, NullRootBecomesObject)
 
 TEST(AdminModeConfig, ArrayRootUsesDefaultAndRefusesChange)
 {
-    initLogOnce();
     nlohmann::json config = nlohmann::json::array({1, 2});
     int            saves  = 0;
     AdminMode      admin {config, [&] { return ++saves != 0; }};
