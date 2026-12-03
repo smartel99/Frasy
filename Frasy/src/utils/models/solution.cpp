@@ -22,22 +22,201 @@
 
 #include <fstream>
 
-namespace Frasy::Models
-{
+namespace Frasy::Models {
 
 void Solution::Clear()
 {
     sections.clear();
     sequences.clear();
+    sequenceOrder.clear();
+}
+
+Solution Solution::FromGeneration(std::istream& generation)
+{
+    // Solution
+    // - Section
+    // - - Section stage
+    // - - - Sequence (Actually a subsequence)
+    // - - - - Sequence name
+    // - - - - Sequence stage
+    // - - - - - Test
+    const auto gSolution = nlohmann::json::parse(generation);
+
+    Solution solution;
+    solution.sections.reserve(gSolution.size());
+    for (const auto& gSc : gSolution) {
+        auto& sc = solution.sections.emplace_back();
+        sc.reserve(gSc.size());
+        for (const auto& gScS : gSc) {
+            auto& scs = sc.emplace_back();
+            scs.reserve(gScS.size());
+            for (const auto& gSq : gScS) {
+                auto& sq = scs.emplace_back();
+                sq.first = gSq.at("name").get<std::string>();
+                solution.AddSequence(sq.first);
+                const auto& gTests = gSq.at("tests");
+                sq.second.reserve(gTests.size());
+                for (const auto& gSqS : gTests) {
+                    auto& sqs = sq.second.emplace_back();
+                    sqs.reserve(gSqS.size());
+                    for (const auto& gT : gSqS) {
+                        solution.AddTest(sq.first, sqs.emplace_back(gT.get<std::string>()));
+                    }
+                }
+            }
+        }
+    }
+    return solution;
+}
+
+void Solution::ReplaceWith(Solution&& fresh, std::size_t uutCount)
+{
+    // Everything that can throw runs on `fresh`, so `*this` is untouched on failure.
+    fresh.CopyEnableStates(*this);
+    fresh.ResetStates(uutCount);
+    *this = std::move(fresh);
+}
+
+Sequence& Solution::AddSequence(const std::string& sequence)
+{
+    auto [it, inserted] = sequences.try_emplace(sequence);
+    if (inserted) { sequenceOrder.push_back(sequence); }
+    return it->second;
+}
+
+void Solution::AddTest(const std::string& sequence, const std::string& test)
+{
+    Sequence& sq = AddSequence(sequence);
+    if (sq.tests.try_emplace(test).second) { sq.testOrder.push_back(test); }
+}
+
+void Solution::CopyEnableStates(const Solution& other)
+{
+    for (auto& [sName, sequence] : sequences) {
+        auto oSq = other.sequences.find(sName);
+        if (oSq == other.sequences.end()) { continue; }
+        sequence.enabled = oSq->second.enabled;
+        for (auto& [tName, test] : sequence.tests) {
+            auto oT = oSq->second.tests.find(tName);
+            if (oT != oSq->second.tests.end()) { test.enabled = oT->second.enabled; }
+        }
+    }
+}
+
+void Solution::ResetStates(std::size_t uutCount)
+{
+    for (auto& [sName, sequence] : sequences) {
+        sequence.state.assign(uutCount + 1, sequence.enabled ? idle : disabled);
+        for (auto& [tName, test] : sequence.tests) {
+            test.state.assign(uutCount + 1, sequence.enabled && test.enabled ? idle : disabled);
+        }
+    }
+}
+
+namespace {
+bool IsSkip(ExecutionState state)
+{ return state == disabled || state == skipped; }
+
+/// Apply the transition rules to one state, see Solution::SetSequenceState().
+bool Transition(ExecutionState& current, ExecutionState next)
+{
+    if (current == next || (IsSkip(current) && next == running)) { return false; }
+    current = next;
+    return true;
+}
+}    // namespace
+
+bool Solution::SetSequenceState(std::size_t uut, const std::string& sequence, ExecutionState state)
+{
+    const auto it = sequences.find(sequence);
+    if (it == sequences.end() || uut >= it->second.state.size()) { return false; }
+    bool changed = Transition(it->second.state[uut], state);
+    if (IsSkip(state)) {
+        for (auto& [tName, test] : it->second.tests) {
+            if (uut < test.state.size() && test.state[uut] == idle) {
+                test.state[uut] = state;
+                changed         = true;
+            }
+        }
+    }
+    return changed;
+}
+
+bool Solution::SetTestState(std::size_t uut, const std::string& sequence, const std::string& test, ExecutionState state)
+{
+    const auto sq = sequences.find(sequence);
+    if (sq == sequences.end()) { return false; }
+    const auto t = sq->second.tests.find(test);
+    if (t == sq->second.tests.end() || uut >= t->second.state.size()) { return false; }
+    return Transition(t->second.state[uut], state);
+}
+
+namespace {
+ExecutionState EndState(Report::Result result)
+{
+    switch (result) {
+        case Report::Result::Pass: return passed;
+        case Report::Result::Skipped: return skipped;
+        case Report::Result::Disabled: return disabled;
+        case Report::Result::Incomplete: return incomplete;
+        case Report::Result::Fail: return failed;
+    }
+    return failed;    // Never shows an unknown result as a pass.
+}
+}    // namespace
+
+bool Solution::ApplyProgress(
+  std::string_view type, std::size_t uut, const std::string& name, const std::string& parent, Report::Result result)
+{
+    if (type == "sequence_start") { return SetSequenceState(uut, name, running); }
+    if (type == "sequence_end") { return SetSequenceState(uut, name, EndState(result)); }
+    if (type == "test_start") { return SetTestState(uut, parent, name, running); }
+    if (type == "test_end") { return SetTestState(uut, parent, name, EndState(result)); }
+    return false;
+}
+
+void Solution::DisableUut(std::size_t uut)
+{
+    for (auto& [sName, sequence] : sequences) {
+        if (uut < sequence.state.size()) { sequence.state[uut] = disabled; }
+        for (auto& [tName, test] : sequence.tests) {
+            if (uut < test.state.size()) { test.state[uut] = disabled; }
+        }
+    }
+}
+
+void Solution::FinishRun()
+{
+    const auto abort = [](std::vector<ExecutionState>& states) {
+        for (auto& state : states) {
+            if (state == running) { state = error; }
+        }
+    };
+    for (auto& [sName, sequence] : sequences) {
+        abort(sequence.state);
+        for (auto& [tName, test] : sequence.tests) {
+            abort(test.state);
+        }
+    }
 }
 
 void Solution::SetSequenceEnable(const std::string& sequence, bool enabled)
-{
-    sequences.at(sequence).enabled = enabled;
-}
+{ sequences.at(sequence).enabled = enabled; }
 
 void Solution::SetTestEnable(const std::string& sequence, const std::string& test, bool enabled)
+{ sequences.at(sequence).tests.at(test).enabled = enabled; }
+
+std::vector<DisabledScope> Solution::DisabledScopes() const
 {
-    sequences.at(sequence).tests.at(test).enabled = enabled;
+    std::vector<DisabledScope> result;
+    for (const auto& sName : sequenceOrder) {
+        const auto&   sequence = sequences.at(sName);
+        DisabledScope scope {.sequence = sName, .enabled = sequence.enabled};
+        for (const auto& tName : sequence.testOrder) {
+            if (!sequence.tests.at(tName).enabled) { scope.disabledTests.push_back(tName); }
+        }
+        if (!scope.enabled || !scope.disabledTests.empty()) { result.push_back(std::move(scope)); }
+    }
+    return result;
 }
 }    // namespace Frasy::Models

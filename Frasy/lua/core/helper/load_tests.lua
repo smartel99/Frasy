@@ -20,4 +20,5 @@ return function(directory)
         require(file)
     end
     Context.orchestrator.enable_list = {}
+    Context.orchestrator.selection = {}
 end

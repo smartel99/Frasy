@@ -89,9 +89,7 @@ TEST_F(ExecutionTest, RequirementOnDisabledTest_SkipsDependent)
             Requires(ScopeRequirement:New(Orchestrator, Scope:New('S', 'T1')):ToPass())
         end },
     } } }))");
-    lua.script(
-      "Context.orchestrator.enable_list = { S = { enabled = true, T1 = { enabled = false }, "
-      "T2 = { enabled = true } } }");
+    lua.script("Orchestrator.Disable('S', 'T1')");
     ASSERT_TRUE(runSection()) << lastError;
     EXPECT_EQ(result("S", "T1"), "disabled");
     EXPECT_EQ(result("S", "T2"), "skipped");
@@ -111,9 +109,7 @@ TEST_F(ExecutionTest, AllTestsSkipped_SequencePasses)
 TEST_F(ExecutionTest, DisabledTest_SequenceIncomplete)
 {
     lua.script("Define({ { name = 'S', tests = { { name = 'T1' }, { name = 'T2' } } } })");
-    lua.script(
-      "Context.orchestrator.enable_list = { S = { enabled = true, T1 = { enabled = false }, "
-      "T2 = { enabled = true } } }");
+    lua.script("Orchestrator.Disable('S', 'T1')");
     ASSERT_TRUE(runSection()) << lastError;
     EXPECT_FALSE(ran("S", "T1"));
     EXPECT_EQ(result("S", "T1"), "disabled");
@@ -130,9 +126,7 @@ TEST_F(ExecutionTest, DisabledTest_SequenceIncomplete)
 TEST_F(ExecutionTest, DisabledTestAndFailure_SequenceFails)
 {
     lua.script("Define({ { name = 'S', tests = { { name = 'T1' }, { name = 'T2', func = Fail } } } })");
-    lua.script(
-      "Context.orchestrator.enable_list = { S = { enabled = true, T1 = { enabled = false }, "
-      "T2 = { enabled = true } } }");
+    lua.script("Orchestrator.Disable('S', 'T1')");
     ASSERT_TRUE(runSection()) << lastError;
     EXPECT_EQ(result("S", "T1"), "disabled");
     EXPECT_EQ(result("S"), "fail");
@@ -144,7 +138,7 @@ TEST_F(ExecutionTest, DisabledSequence_TestsInheritDisabled)
         sequenceRan = false
         Define({ { name = 'S', func = function() sequenceRan = true end,
                    tests = { { name = 'T1' }, { name = 'T2' } } } })
-        Context.orchestrator.enable_list = { S = { enabled = false } }
+        Orchestrator.Disable('S')
     )");
     ASSERT_TRUE(runSection()) << lastError;
     EXPECT_FALSE(lua.script("return sequenceRan").get<bool>());
@@ -231,9 +225,7 @@ TEST_F(ExecutionTest, PendingTestsOfLaterSections_AreNotCounted)
         { name = 'T1' },
         { name = 'T2', section = 2 },
     } } }))");
-    lua.script(
-      "Context.orchestrator.enable_list = { S = { enabled = true, T1 = { enabled = true }, "
-      "T2 = { enabled = false } } }");
+    lua.script("Orchestrator.Disable('S', 'T2')");
     ASSERT_TRUE(runSection(1)) << lastError;
     EXPECT_EQ(result("S"), "pass");
     ASSERT_TRUE(runSection(2)) << lastError;
@@ -247,7 +239,7 @@ TEST_F(ExecutionTest, DisabledSequenceAcrossSections_StaysDisabled)
         sequenceRuns = 0
         Define({ { name = 'S', func = function() sequenceRuns = sequenceRuns + 1 end,
                    tests = { { name = 'T1' }, { name = 'T2', section = 2 } } } })
-        Context.orchestrator.enable_list = { S = { enabled = false } }
+        Orchestrator.Disable('S')
     )");
     ASSERT_TRUE(runSection(1)) << lastError;
     ASSERT_TRUE(runSection(2)) << lastError;
@@ -282,7 +274,7 @@ TEST_F(ExecutionTest, SeveralSequences_AreIndependent)
         { name = 'B', tests = { { name = 'T1' } } },
         { name = 'C', tests = { { name = 'T1' } } },
     }))");
-    lua.script("Context.orchestrator.enable_list = { C = { enabled = false } }");
+    lua.script("Orchestrator.Disable('C')");
     ASSERT_TRUE(runSection()) << lastError;
     EXPECT_EQ(result("A"), "fail");
     EXPECT_EQ(result("B"), "pass");

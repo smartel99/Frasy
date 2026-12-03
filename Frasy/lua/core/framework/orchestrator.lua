@@ -61,23 +61,39 @@ local function KeepTraceback(err)
     return tostring(err) .. "\r\n" .. traceback
 end
 
+--- Whether @p scope is enabled in @p list:
+--- { [sequence] = { enabled = boolean, tests = { [test] = { enabled = boolean } } } }.
+--- A missing list, sequence or test entry is enabled.
+local function IsEnabledIn(list, scope)
+    local sequence = list and list[scope.sequence]
+    if sequence == nil then
+        return true
+    end
+    if sequence.enabled == false or scope.test == nil then
+        return sequence.enabled ~= false
+    end
+    local test = sequence.tests and sequence.tests[scope.test]
+    return test == nil or test.enabled ~= false
+end
+
+--- Enabled in both the operator's selection (written by the host, read-only here) and enable_list
+--- (Orchestrator.Enable / Disable): Lua can disable more, never what the operator disabled.
 local function IsScopeEnabled(scope)
     if not Orchestrator.HasScope(scope) then
         error(NotFound())
     end
-    local sequence = Context.orchestrator.enable_list[scope.sequence]
-    if sequence == nil then
-        return true
+    return IsEnabledIn(Context.orchestrator.selection, scope) and IsEnabledIn(Context.orchestrator.enable_list, scope)
+end
+
+--- Entry of a sequence in enable_list, created enabled if missing.
+local function EnableListEntry(sequence)
+    local entry = Context.orchestrator.enable_list[sequence]
+    if entry == nil then
+        entry = { enabled = true, tests = {} }
+        Context.orchestrator.enable_list[sequence] = entry
     end
-    if scope.test == nil then
-        return sequence.enabled == true
-    else
-        if sequence.enabled == false then
-            return false
-        end
-        local test = Context.orchestrator.enable_list[scope.sequence][scope.test]
-        return test.enabled == true
-    end
+    entry.tests = entry.tests or {}
+    return entry
 end
 
 --- Copy of a scope or expectation result holding only the fields of @p format.
@@ -758,34 +774,28 @@ function Orchestrator.HasBeenSkipped(scope)
     return s.result:IsSkipped()
 end
 
-function Orchestrator.Enable(sequence, test)
+--- Set the enable flag of a sequence (`test` nil) or of a test. A sequence keeps its tests' flags.
+--- Enabling doesn't override the operator's selection.
+local function SetScopeEnabled(sequence, test, enabled)
     local scope = Scope:New(sequence, test)
     if not Orchestrator.HasScope(scope) then
         error(BadScope("S: %s, T: %s", tostring(sequence), tostring(test)))
     end
-    local s = Context.orchestrator.enable_list[sequence]
-    if s == nil then
-        s = { enabled = true }
+    if enabled and not IsEnabledIn(Context.orchestrator.selection, scope) then
+        Log.W(string.format("%s was disabled by the operator: it stays disabled", scope:ToString()))
     end
-    if test ~= nil then
-        s[test] = true
+    local entry = EnableListEntry(sequence)
+    if test == nil then
+        entry.enabled = enabled
+    else
+        entry.tests[test] = { enabled = enabled }
     end
-    Context.orchestrator.enable_list[sequence] = s
+end
+
+function Orchestrator.Enable(sequence, test)
+    SetScopeEnabled(sequence, test, true)
 end
 
 function Orchestrator.Disable(sequence, test)
-    local scope = Scope:New(sequence, test)
-    if not Orchestrator.HasScope(scope) then
-        error(BadScope("S: %s, T: %s", tostring(sequence), tostring(test)))
-    end
-    local s = Context.orchestrator.enable_list[sequence]
-    if s == nil then
-        s = { enabled = true }
-    end
-    if test == nil then
-        s = { enabled = false }
-    else
-        s[test] = false
-    end
-    Context.orchestrator.enable_list[sequence] = s
+    SetScopeEnabled(sequence, test, false)
 end

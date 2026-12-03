@@ -199,6 +199,10 @@ classDiagram
     class Solution {
         +sections : Section[]
         +sequences : map~string, Sequence~
+        +sequenceOrder : string[]
+        +FromGeneration(istream)$ Solution
+        +ReplaceWith(Solution, uutCount)
+        +ResetStates(uutCount)
         +SetSequenceEnable(name, bool)
         +SetTestEnable(sequence, test, bool)
     }
@@ -213,6 +217,7 @@ classDiagram
         +enabled : bool
         +state : ExecutionState[]
         +tests : map~string, Test~
+        +testOrder : string[]
     }
     class Test {
         +enabled : bool
@@ -227,11 +232,26 @@ classDiagram
 
 ### Structure Breakdown
 
-- **Solution** — top-level container. Holds the ordered sections and a flat map of all sequences (for enable/disable and state tracking).
+- **Solution** — top-level container. Holds the ordered sections and a flat map of all sequences (for enable/disable and state tracking). `sequenceOrder` lists the sequences in execution order (first appearance across sections, since a sequence can be split into several subsequences by sync points).
 - **Section** — a group of sequences separated by sync barriers. All UUTs must complete a section before moving to the next.
 - **Subsequence** — a reference to a sequence within a section, plus its test execution order (also potentially sectioned by test-level sync points).
-- **Sequence** — metadata about a sequence: enabled state and per-UUT execution states.
+- **Sequence** — metadata about a sequence: enabled state, per-UUT execution states, and `testOrder`, its tests in execution order.
 - **Test** — metadata about a test: enabled state and per-UUT execution states.
+
+Sequences and tests are enabled by default. `state` vectors are indexed by UUT (1-based, index 0 unused) and sized by `ResetStates(uutCount)`.
+
+### Building the Solution
+
+Generation writes `lua/solution.json`, then the orchestrator builds the model in two steps:
+
+```cpp
+// Parse; throws on invalid or malformed input, leaving the current solution untouched.
+auto fresh = Models::Solution::FromGeneration(file);
+// Keep enable flags of entries that still exist, size the per-UUT states, then replace.
+m_solution.ReplaceWith(std::move(fresh), uutCount);
+```
+
+Enable flags survive regeneration and reloading the same product. They are cleared when `loadUserFiles()` is called with a different environment or tests folder.
 
 ### ExecutionState
 
@@ -245,21 +265,68 @@ enum ExecutionState {
     running,    // Currently executing
     passed,     // Completed successfully
     failed,     // One or more expectations failed
-    error,      // Uncaught exception
+    error,      // Still running when the run ended
+    skipped,    // Unmet requirement
+    incomplete, // Sequence holding a disabled test, none failed
 };
 ```
 
+The orchestrator updates these states live during a run, from the events Lua reports through
+`__progress.report` (`sequence_start`, `test_end`, …), and bumps the solution revision on each change:
+
+- **Run start** (after the run's generation): every state goes back to `idle`, or `disabled` for disabled
+  entries; UUTs disabled with `toggleUut()` are `disabled` everywhere.
+- **Start events** set `running`, but never over `disabled` or `skipped`: Lua reports the start of those too.
+- **End events** set the state of their result: `passed`, `failed`, `skipped`, `disabled` or `incomplete`, and
+  always apply: the end is what Lua decided. A scope that stops the run (`ErrorPolicy.stopAll`, a Lua error)
+  still ends, as `failed`.
+- A sequence ending `skipped` or `disabled` takes its tests not reached yet along. Lua reports that end right
+  after the sequence's start, and nothing about its tests.
+- **Run end**: whatever is still `running` was cut short and becomes `error`, e.g. a sequence split by `Sync()`
+  when another UUT stops the run before its next section. What was never reached stays `idle`, although the
+  report fails it.
+
+`waiting` is not used yet. The rules live in `Models::Solution::ApplyProgress()` and the state setters it uses.
+
 ### Enabling/Disabling at Runtime
 
-The Test Viewer panel (++f6++) allows operators to enable or disable individual sequences and tests before or between runs:
+Enable flags are set on the orchestrator's solution, between runs:
 
 ```cpp
-m_orchestrator.setSequenceEnable("Power On", false);
+m_orchestrator.setSequenceEnable("Power On", false);                   // false if running or unknown
 m_orchestrator.setTestEnable("Power On", "Check Voltage", false);
 ```
 
-Disabled items don't run. Their result is `disabled` with reason "Disabled", and the sequence holding
-a disabled test is `incomplete` (see [Scope Results](#scope-results)).
+- At the start of a run, right after its generation, the orchestrator takes a snapshot of what is disabled and
+  writes it as the operator's selection (`Context.orchestrator.selection`) of every validation and execution Lua
+  state (after the tests are loaded, which resets it). The run uses that snapshot; the setters return `false`
+  until it ends.
+- Only disabled entries are written: with nothing disabled, Lua sees an empty selection.
+- Disabled scopes are shown `disabled` from the start of the run, and Lua skips them with reason "Disabled".
+
+In Lua, `Orchestrator.Enable(sequence[, test])` / `Orchestrator.Disable(sequence[, test])` change the product's
+own list (`enable_list`) during a run. A scope runs only if both the operator's selection and that list enable it:
+Lua can disable more, but **the operator wins**. `Enable` on a scope the operator disabled leaves it disabled and
+logs a warning.
+
+```lua
+-- enable_list = { [sequence] = { enabled = boolean, tests = { [test] = { enabled = boolean } } } }
+Orchestrator.Disable("Power On")                       -- keeps the flags of its tests
+Orchestrator.Disable("Power On", "Check Voltage")
+```
+
+- A missing sequence or test entry is enabled.
+- Products go through `Enable` / `Disable`: the shape of `enable_list` is internal and may change.
+- A test-level call needs the test to be registered: tests are registered when their sequence's body runs, so
+  call it from that body (after its `Test()` calls) or later. Otherwise it raises `BadScope`.
+
+A disabled scope's result is `disabled`, and the sequence holding a disabled test is `incomplete`
+(see [Scope Results](#scope-results)).
+
+The `test_viewer` demo product (`demo_mode/src/lua/user/test_viewer/`) reaches every execution state but
+`waiting` and `error` on its 3 UUTs, disables a test from Lua, and is meant to be toggled from the Test Viewer
+(++f6++) between runs. Each test pauses `Context.values.gui.pace` milliseconds (400 by default) so progress
+can be followed.
 
 ---
 

@@ -36,6 +36,7 @@
 #include <filesystem>
 #include <fstream>
 #include <json.hpp>
+#include <optional>
 #include <regex>
 
 #include "../../version.h"
@@ -89,11 +90,19 @@ bool Orchestrator::loadUserFiles(const std::string& environment, const std::stri
         BR_LOG_ERROR(s_tag, "Unable to set thread name");
     }
     FRASY_PROFILE_FUNCTION();
+    // Generation reads the environment, tests folder and map reset below.
+    std::lock_guard generateLock(m_generateMutex);
     m_map        = {};    // IBs contain a sol::table that needs to be released before the state is reset.
     m_popupMutex = std::make_unique<std::mutex>();
     m_state      = std::make_unique<sol::state>();
     m_state->set_panic(&OnPanic);
-    m_generated   = false;
+    m_generated = false;
+    // Same product reloaded (MCP run_tests, F9, Reload): keep enable flags, regeneration merges them.
+    if (environment != m_environment || testsDir != m_testsDir) {
+        std::lock_guard solutionLock(m_solutionMutex);
+        m_solution.Clear();
+        ++m_solutionRevision;
+    }
     m_environment = environment;
     m_testsDir    = testsDir;
     if (title.empty()) {
@@ -120,6 +129,7 @@ bool Orchestrator::loadUserFiles(const std::string& environment, const std::stri
     }
     m_uutStates.resize(m_map.uuts.size() + 1, UutState::Idle);
 
+    ++m_loadId;
     return true;
 }
 
@@ -186,8 +196,9 @@ void Orchestrator::runSolution(const std::string&              operatorName,
     });
 }
 
-const Models::Solution& Orchestrator::getSolution()
+Models::Solution Orchestrator::getSolution() const
 {
+    std::lock_guard lock(m_solutionMutex);
     return m_solution;
 }
 
@@ -351,8 +362,8 @@ bool Orchestrator::initLua(sol::state_view lua, std::size_t uut, Stage stage)
         importExclusive(lua, stage);
         importOnce(lua, stage);
 
-        // Progress callback binding
-        if (m_progressCallback && stage == Stage::execution) {
+        // Progress: tracked in the solution's states, then forwarded to the user callback if any.
+        if (stage == Stage::execution) {
             lua["__progress"]           = lua.create_table();
             lua["__progress"]["report"] = [this](const std::string& type,
                                                  std::size_t        uut,
@@ -360,7 +371,13 @@ bool Orchestrator::initLua(sol::state_view lua, std::size_t uut, Stage stage)
                                                  const std::string& parentA,
                                                  const std::string& parentB,
                                                  const sol::object& result) {
-                m_progressCallback(type, uut, name, parentA, parentB, toProgressResult(name, result));
+                const auto value = toProgressResult(name, result);
+                // Expectations don't change states: skip the lock, they are the most frequent event.
+                if (type != "expectation") {
+                    std::lock_guard lock(m_solutionMutex);
+                    if (m_solution.ApplyProgress(type, uut, name, parentA, value)) { ++m_solutionRevision; }
+                }
+                if (m_progressCallback) { m_progressCallback(type, uut, name, parentA, parentB, value); }
             };
         }
         else {
@@ -541,6 +558,18 @@ bool Orchestrator::loadTests(sol::state_view lua, const std::string& filename)
 
 void Orchestrator::runTests(const std::vector<std::string>& serials, const bool regenerate, const bool skipVerification)
 {
+    // On every way out: whatever is still running was aborted.
+    struct FinishRunStates {
+        Orchestrator* self;
+        ~FinishRunStates()
+        {
+            std::lock_guard lock(self->m_solutionMutex);
+            self->m_solution.FinishRun();
+            self->m_runActive = false;
+            ++self->m_solutionRevision;
+        }
+    } finishRunStates {this};
+
     updateUutState(UutState::Waiting);
     {
         FRASY_PROFILE_SCOPE("Create Output Dir");
@@ -558,6 +587,7 @@ void Orchestrator::runTests(const std::vector<std::string>& serials, const bool 
             return;
         }
     }
+    resetRunStates();
     {
         FRASY_PROFILE_SCOPE("Verify");
         if (!skipVerification && !runStageVerify(*m_state)) {
@@ -572,9 +602,38 @@ void Orchestrator::runTests(const std::vector<std::string>& serials, const bool 
     }
 }
 
+void Orchestrator::resetRunStates()
+{
+    std::lock_guard lock(m_solutionMutex);
+    m_solution.ResetStates(m_map.uuts.size());
+    for (const auto uut : m_map.uuts) {
+        if (m_uutStates[uut] == UutState::Disabled) { m_solution.DisableUut(uut); }
+    }
+    // Read by the UUT threads, which start after this.
+    m_runDisabledScopes = m_solution.DisabledScopes();
+    m_runActive         = true;
+    ++m_solutionRevision;
+}
+
+void Orchestrator::pushSelection(sol::state_view lua) const
+{
+    // After loadTests(), which resets it. Only what's disabled: a missing entry is enabled.
+    sol::table list = lua.create_table();
+    for (const auto& scope : m_runDisabledScopes) {
+        sol::table tests = lua.create_table();
+        for (const auto& test : scope.disabledTests) {
+            tests[test] = lua.create_table_with("enabled", false);
+        }
+        list[scope.sequence] = lua.create_table_with("enabled", scope.enabled, "tests", tests);
+    }
+    lua["Context"]["orchestrator"]["selection"] = list;
+}
+
 bool Orchestrator::runStageGenerate(bool regenerate)
 {
     FRASY_PROFILE_FUNCTION();
+    // Serializes background generations, a run's own generation and loadUserFiles().
+    std::lock_guard generateLock(m_generateMutex);
     try {
         if (m_generated && !regenerate) { return true; }
 
@@ -592,54 +651,23 @@ bool Orchestrator::runStageGenerate(bool regenerate)
         else {
             lua["Log"]["I"]("Success");
         }
-        if (result.valid()) {
-            using json               = nlohmann::json;
-            std::ifstream os         = std::ifstream(std::string(solutionFile));
-            json          generation = json::parse(os);
-            m_solution.Clear();
-
-            // Solution
-            // - Section
-            // - - Section stage
-            // - - - Sequence (Actually a subsequence)
-            // - - - - Sequence name
-            // - - - - Sequence stage
-            // - - - - - Test
-
-            m_solution.sections.reserve(generation.size());
-            for (const auto& gSc : generation) {
-                // Section
-                m_solution.sections.emplace_back();
-                auto& sc = m_solution.sections.back();
-                sc.reserve(gSc.size());
-                for (const auto& gScS : gSc) {
-                    // Section stage
-                    sc.emplace_back();
-                    auto& scs = sc.back();
-                    scs.reserve(gScS.size());
-                    for (const auto& gSq : gScS) {
-                        // Sequence
-                        scs.emplace_back();
-                        auto& sq = scs.back();
-                        sq.first = gSq["name"];
-                        sq.second.reserve(gSq["tests"].size());
-                        if (!m_solution.sequences.contains(sq.first)) { m_solution.sequences[sq.first] = {}; }
-                        for (const auto& gSqS : gSq["tests"]) {
-                            // Sequence stages
-                            sq.second.emplace_back();
-                            auto& sqs = sq.second.back();
-                            sqs.reserve(gSqS.size());
-                            for (const auto& gT : gSqS) {
-                                sqs.push_back(gT);
-                                m_solution.sequences[sq.first].tests[gT] = {};
-                            }
-                        }
-                    }
-                }
+        std::size_t sectionCount = 0;
+        {
+            // Parse outside the lock, readers only ever see the old or the complete new solution.
+            std::optional<Models::Solution> fresh;
+            if (result.valid()) {
+                std::ifstream os = std::ifstream(std::string(solutionFile));
+                fresh            = Models::Solution::FromGeneration(os);
             }
+            std::lock_guard solutionLock(m_solutionMutex);
+            if (fresh) {
+                m_solution.ReplaceWith(std::move(*fresh), m_map.uuts.size());
+                ++m_solutionRevision;
+            }
+            sectionCount = m_solution.sections.size();
         }
         if (!m_parallel) {
-            if (m_solution.sections.size() != 1) {
+            if (sectionCount != 1) {
                 throw std::runtime_error(
                   "Cannot have multiple sections (Sync) when using Sequential Execution Policy.");
             }
@@ -649,6 +677,8 @@ bool Orchestrator::runStageGenerate(bool regenerate)
         }
 
         m_generated = result.valid();
+        // m_loadId only changes under m_generateMutex (loadUserFiles()), so this is the load generated from.
+        if (m_generated) { m_generatedLoadId = m_loadId.load(); }
         return m_generated;
     }
     catch (const std::exception& err) {
@@ -684,6 +714,7 @@ bool Orchestrator::runStageVerify(sol::state_view team)
                     if (!initLua(sol::state_view(lua), uut, Stage::validation)) { return; }
                     loadEnvironment(sol::state_view(lua), m_environment);
                     loadTests(sol::state_view(lua), m_testsDir);
+                    pushSelection(sol::state_view(lua));
                     if (hasTeam) {
                         std::lock_guard lock {mutex};
                         size_t          leader   = team["Context"]["team"]["players"][uut]["leader"];
@@ -799,6 +830,7 @@ void Orchestrator::runStageExecute(sol::state_view team, const std::vector<std::
                         // LoadIb(lua);
                         loadEnvironment(lua, m_environment);
                         loadTests(lua, m_testsDir);
+                        pushSelection(lua);
                         if (hasTeam) {
                             std::lock_guard lock {mutex};
                             size_t          leader   = team["Context"]["team"]["players"][uut]["leader"];
@@ -824,8 +856,12 @@ void Orchestrator::runStageExecute(sol::state_view team, const std::vector<std::
             }
         };
 
+        const std::size_t sectionCount = [this] {
+            std::lock_guard lock(m_solutionMutex);
+            return m_solution.sections.size();
+        }();
         auto runSections = [&]() {
-            for (std::size_t is = 1; is <= m_solution.sections.size(); ++is) {
+            for (std::size_t is = 1; is <= sectionCount; ++is) {
                 if (hasAnyUutCrashed()) { return; }
                 for (sol::object& stage : stages) {
                     auto                      devices = stage.as<std::vector<std::size_t>>();
@@ -1007,30 +1043,47 @@ void Orchestrator::setUutState(std::size_t index, UutState state)
 }
 
 
-void Orchestrator::generate()
+bool Orchestrator::generate()
 {
-    if (isRunning()) {
-        Brigerad::warningDialog("Frasy", "Orchestrator is busy");
-        return;
+    if (isRunning() || isGenerating()) {
+        BR_LOG_WARN(s_tag, "Orchestrator is busy, generation request ignored");
+        return false;
     }
 
-    m_running = std::async(std::launch::async, [this] {
+    m_generating = std::async(std::launch::async, [this] {
         BR_BEGIN_GUARDED_SCOPE
         {
+            if (!Brigerad::SetThreadName(Brigerad::GetCurrentThread(), "Solution Generator")) {
+                BR_LOG_ERROR(s_tag, "Unable to set thread name");
+            }
             runStageGenerate(true);
         }
         BR_END_GUARDED_SCOPE
     });
+    return true;
 }
 
-void Orchestrator::setTestEnable(const std::string& sequence, const std::string& test, bool enable)
+bool Orchestrator::setTestEnable(const std::string& sequence, const std::string& test, bool enable)
 {
+    if (isRunning()) { return false; }
+    std::lock_guard lock(m_solutionMutex);
+    if (m_runActive) { return false; }    // The run already took its snapshot.
+    const auto it = m_solution.sequences.find(sequence);
+    if (it == m_solution.sequences.end() || !it->second.tests.contains(test)) { return false; }
     m_solution.SetTestEnable(sequence, test, enable);
+    ++m_solutionRevision;
+    return true;
 }
 
-void Orchestrator::setSequenceEnable(const std::string& sequence, bool enable)
+bool Orchestrator::setSequenceEnable(const std::string& sequence, bool enable)
 {
+    if (isRunning()) { return false; }
+    std::lock_guard lock(m_solutionMutex);
+    if (m_runActive) { return false; }
+    if (!m_solution.sequences.contains(sequence)) { return false; }
     m_solution.SetSequenceEnable(sequence, enable);
+    ++m_solutionRevision;
+    return true;
 }
 
 bool Orchestrator::isRunning() const
@@ -1039,28 +1092,37 @@ bool Orchestrator::isRunning() const
     return m_running.valid() && m_running.wait_for(10us) == std::future_status::timeout;
 }
 
-[[nodiscard]] UutState Orchestrator::getUutState(std::size_t uut) const
+bool Orchestrator::isGenerating() const
 {
-    return uut < m_uutStates.size() ? m_uutStates[uut] : UutState::Idle;
+    using namespace std::chrono_literals;
+    return m_generating.valid() && m_generating.wait_for(0s) == std::future_status::timeout;
 }
 
+[[nodiscard]] UutState Orchestrator::getUutState(std::size_t uut) const
+{ return uut < m_uutStates.size() ? m_uutStates[uut] : UutState::Idle; }
+
+// Callback setters wait for an in-flight generation, which may be calling the callback being replaced.
 void Orchestrator::setLoadUserFunctions(const std::function<void(sol::state_view)>& callback)
 {
+    std::lock_guard lock(m_generateMutex);
     m_loadUserFunctions = callback;
 }
 
 void Orchestrator::setLoadUserBoards(const std::function<sol::table(sol::state_view)>& callback)
 {
+    std::lock_guard lock(m_generateMutex);
     m_loadUserBoards = callback;
 }
 
 void Orchestrator::setLoadUserValues(const std::function<sol::table(sol::state_view)>& callback)
 {
+    std::lock_guard lock(m_generateMutex);
     m_loadUserValues = callback;
 }
 
 void Orchestrator::setPopupImport(std::function<void(sol::state_view, std::size_t, Stage)> callback)
 {
+    std::lock_guard lock(m_generateMutex);
     m_popupImport = std::move(callback);
 }
 
@@ -1076,6 +1138,7 @@ Report::Result Orchestrator::toProgressResult(std::string_view name, const sol::
 
 void Orchestrator::setProgressCallback(ProgressCallback callback)
 {
+    std::lock_guard lock(m_generateMutex);
     m_progressCallback = std::move(callback);
 }
 #pragma endregion
