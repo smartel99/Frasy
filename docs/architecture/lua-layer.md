@@ -105,9 +105,15 @@ Evaluated live during execution; if unmet, the current scope is **skipped** (not
 
 | Method | Condition |
 |---|---|
-| `ToPass()` | Target scope completed and all expectations passed |
-| `ToFail()` | Target scope did not pass |
-| `ToBeComplete()` | Target scope ran (regardless of outcome) |
+| `ToPass()` | Target scope completed and all expectations passed, is disabled, or is a sequence incomplete because of disabled tests |
+| `ToFail()` | Target scope failed or was skipped (not disabled, nor incomplete) |
+| `ToBeComplete()` | Target scope wasn't skipped (pass, fail, disabled and incomplete all meet it) |
+
+### Mandatory Scopes
+
+| Method | Effect |
+|---|---|
+| `Test():ToBeEnabled()` / `Sequence():ToBeEnabled()` | The current scope is mandatory: the operator can't disable it, nor what it needs to run. Only for the current scope; always met at run time |
 
 ### Custom Requirements
 

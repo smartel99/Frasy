@@ -6,7 +6,7 @@ The framework layer (orchestrator, scopes, requirements, expectations, SDK, envi
 
 ## Requirements
 
-- Derived test fixture (`orchestrator_test_fixture.h`) with orchestrator-specific mocks (Log, Team, profiling, enable_list)
+- Derived test fixture (`orchestrator_test_fixture.h`) with orchestrator-specific mocks (Log, Team, profiling, operator selection)
 - Unit tests for individual orchestrator functions in isolation
 - End-to-end tests that define sequences via the SDK, generate a solution, and verify the output
 - Real orchestrator scope for expectation tests (foundation for future report generation tests)
@@ -59,7 +59,7 @@ tests/
   - Loads the SDK (`lua/core/sdk/test.lua`) — provides the user-facing `Sequence()`, `Test()`, `Requires()`, `Expect()`, `Sync()`
   - Sets `Context.info.stage` to `Stage.generation` by default (the stage where sequences/tests are defined)
   - Provides helper methods: `setStage(stage)`, `resetOrchestrator()` (clears all sequences/state for test isolation)
-  - Sets up `Context.orchestrator.enable_list` as an empty table
+  - Sets up `Context.orchestrator.selection` as an empty table and defines `Deselect(sequence[, test])`, which writes it as the host does
 
 **Test requirements:** Fixture compiles, a trivial test using it passes.
 

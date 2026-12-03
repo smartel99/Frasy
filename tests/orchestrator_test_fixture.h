@@ -51,8 +51,19 @@ protected:
         // Load the orchestrator module — this creates the real Orchestrator global
         lua.script_file(getLuaBaseDir() + "/lua/core/framework/orchestrator.lua");
 
-        // Set up enable_list (needed for execution)
-        lua.script("Context.orchestrator.enable_list = {}");
+        // The operator's selection, written by the host before a run. Deselect() writes it as the host does.
+        lua.script(R"(
+            Context.orchestrator.selection = {}
+            function Deselect(sequence, test)
+                local selection = Context.orchestrator.selection
+                selection[sequence] = selection[sequence] or { enabled = true, tests = {} }
+                if test == nil then
+                    selection[sequence].enabled = false
+                else
+                    selection[sequence].tests[test] = { enabled = false }
+                end
+            end
+        )");
 
         // Load the SDK (Sequence, Test, Requires, Expect, Sync, etc.)
         lua.script_file(getLuaBaseDir() + "/lua/core/sdk/test.lua");
@@ -112,7 +123,8 @@ protected:
                 values = {},
                 order_requirements = {},
                 sync_requirements = {},
-                enable_list = {}
+                selection = {},
+                dependencies = {}
             }
         )");
         teamFailCount = 0;

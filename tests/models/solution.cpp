@@ -6,11 +6,13 @@
 #include <utils/models/solution.h>
 
 #include <initializer_list>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+using Frasy::Models::Dependency;
 using Frasy::Models::ExecutionState;
 using Frasy::Models::Sequence;
 using Frasy::Models::Solution;
@@ -40,6 +42,36 @@ constexpr const char* s_badGenerations[] = {
   R"([[[ {"name": "Z", "tests": [[42]]} ]]])",                                     // Test is not a string.
   R"([[[ {"name": "A", "tests": [["x"]]}, {"name": "Z"} ]]])",                     // Valid prefix, then missing tests.
   R"([[[ {"name": "A", "tests": [["x"]]} ]], [[ {"name": 7, "tests": []} ]]])",    // Bad second section.
+};
+
+void LoadDependencies(Solution& solution, const std::string& text)
+{
+    std::istringstream is(text);
+    solution.LoadDependencies(is);
+}
+
+// a2 reads a1's "v"; sequence C reads b3's "w".
+constexpr auto s_dependencies = R"([
+    {"from": {"sequence": "A", "test": "a2"}, "to": {"sequence": "A", "test": "a1"}, "kind": "value", "name": "v"},
+    {"from": {"sequence": "C"}, "to": {"sequence": "B", "test": "b3"}, "kind": "value", "name": "w"}
+])";
+
+// Malformed, or an entry the solution can't hold, possibly after a valid one.
+constexpr const char* s_badDependencies[] = {
+  R"([ {"from": {"sequence": "A", "test": "a2"}, )",    // Truncated.
+  R"({"from": {"sequence": "A"}})",                     // Not a list.
+  R"([ {"from": {"sequence": "A"}, "to": {"sequence": "B", "test": "b1"}, "kind": "other", "name": "v"} ])",
+  R"([ {"from": {"sequence": "A"}, "to": {"sequence": "A"}, "kind": "run", "name": "v"} ])",
+  R"([ {"from": {"sequence": "A", "test": "a2"}, "to": {"sequence": "B", "test": "b1"}, "kind": "run"} ])",
+  R"([ {"from": {"sequence": "A"}, "to": {"sequence": "B", "test": "b1"}, "name": "v"} ])",       // No kind.
+  R"([ {"from": {"sequence": "A"}, "to": {"sequence": "B", "test": "b1"}, "kind": "value"} ])",    // No name.
+  R"([ {"to": {"sequence": "B", "test": "b1"}, "kind": "value", "name": "v"} ])",                  // No from.
+  R"([ {"from": {"test": "a1"}, "to": {"sequence": "B", "test": "b1"}, "kind": "value", "name": "v"} ])",
+  R"([ {"from": {"sequence": "Z"}, "to": {"sequence": "B", "test": "b1"}, "kind": "value", "name": "v"} ])",
+  R"([ {"from": {"sequence": "A"}, "to": {"sequence": "B", "test": "zz"}, "kind": "value", "name": "v"} ])",
+  R"([ {"from": {"sequence": "A"}, "to": {"sequence": "B", "test": "b1"}, "kind": "value", "name": "v"},
+       {"from": {"sequence": "A", "test": "a3"}, "to": {"sequence": "C", "test": "b1"}, "kind": "value",
+        "name": "v"} ])",    // Valid, then a test of another sequence.
 };
 
 Solution Replaced(Solution solution, const std::string& text, std::size_t uutCount)
@@ -177,8 +209,73 @@ TEST(SolutionFromGeneration, BadInputThrows)
 }
 
 // =============================================================================
+// LoadDependencies
+// =============================================================================
+
+TEST(SolutionLoadDependencies, Loads)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    LoadDependencies(solution, s_dependencies);
+    EXPECT_EQ(solution.dependencies,
+              (std::vector<Dependency> {{"A", "a2", "A", "a1", Dependency::Kind::value, "v"},
+                                        {"C", "", "B", "b3", Dependency::Kind::value, "w"}}));
+}
+
+TEST(SolutionLoadDependencies, LoadsRunEdges)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    LoadDependencies(solution, R"([
+        {"from": {"sequence": "A", "test": "a2"}, "to": {"sequence": "A", "test": "a2"}, "kind": "run"},
+        {"from": {"sequence": "C"}, "to": {"sequence": "C"}, "kind": "run"}
+    ])");
+    EXPECT_EQ(solution.dependencies,
+              (std::vector<Dependency> {{"A", "a2", "A", "a2", Dependency::Kind::run, ""},
+                                        {"C", "", "C", "", Dependency::Kind::run, ""}}));
+}
+
+TEST(SolutionLoadDependencies, NullOrEmptyIsNone)
+{
+    for (const auto* text : {"null", "[]"}) {
+        Solution solution = FromJson(s_splitGeneration);
+        LoadDependencies(solution, s_dependencies);
+        LoadDependencies(solution, text);
+        EXPECT_TRUE(solution.dependencies.empty()) << text;
+    }
+}
+
+TEST(SolutionLoadDependencies, BadInputThrowsAndKeepsPrevious)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    LoadDependencies(solution, s_dependencies);
+    const auto previous = solution.dependencies;
+    for (const auto* text : s_badDependencies) {
+        EXPECT_ANY_THROW(LoadDependencies(solution, text)) << text;
+        EXPECT_EQ(solution.dependencies, previous) << text;
+    }
+}
+
+TEST(SolutionLoadDependencies, ClearRemovesThem)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    LoadDependencies(solution, s_dependencies);
+    solution.Clear();
+    EXPECT_TRUE(solution.dependencies.empty());
+}
+
+// =============================================================================
 // ReplaceWith
 // =============================================================================
+
+TEST(SolutionReplaceWith, TakesFreshDependencies)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    LoadDependencies(solution, s_dependencies);
+    Solution fresh = FromJson(s_splitGeneration);
+    LoadDependencies(fresh, R"([ {"from": {"sequence": "B", "test": "b1"}, "to": {"sequence": "A", "test": "a3"},
+                                  "kind": "value", "name": "x"} ])");
+    solution.ReplaceWith(std::move(fresh), 1);
+    EXPECT_EQ(solution.dependencies, (std::vector<Dependency> {{"B", "b1", "A", "a3", Dependency::Kind::value, "x"}}));
+}
 
 TEST(SolutionReplaceWith, KeepsEnableFlags)
 {
@@ -612,4 +709,294 @@ TEST(SolutionDisabledScopes, ReEnabledIsGone)
     solution.SetTestEnable("A", "a1", true);
     solution.SetSequenceEnable("C", true);
     EXPECT_TRUE(solution.DisabledScopes().empty());
+}
+
+// =============================================================================
+// Value cascade: readers of a disabled value are disabled too
+// =============================================================================
+
+namespace {
+/// `from` reads value "v" of `to`; an empty test is the sequence.
+Dependency Reads(const std::string& fromSequence,
+                 const std::string& fromTest,
+                 const std::string& toSequence,
+                 const std::string& toTest)
+{
+    return {fromSequence, fromTest, toSequence, toTest, Dependency::Kind::value, "v"};
+}
+
+Solution WithDependencies(std::vector<Dependency> dependencies)
+{
+    Solution solution     = FromJson(s_splitGeneration);
+    solution.dependencies = std::move(dependencies);
+    return solution;
+}
+}    // namespace
+
+TEST(SolutionValueCascade, ReaderOfDisabledTest)
+{
+    Solution solution = WithDependencies({Reads("B", "b1", "A", "a1")});
+    solution.SetTestEnable("A", "a1", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {{.sequence = "A", .enabled = true, .disabledTests = {"a1"}},
+                                           {.sequence = "B", .enabled = true, .disabledTests = {"b1"}}}));
+    EXPECT_EQ(solution.DisabledBy("B", "b1"), Reads("B", "b1", "A", "a1"));
+    // The operator's own flags and enabled scopes have no cause.
+    EXPECT_EQ(solution.DisabledBy("A", "a1"), std::nullopt);
+    EXPECT_EQ(solution.DisabledBy("B", "b2"), std::nullopt);
+    EXPECT_EQ(solution.DisabledBy("B"), std::nullopt);
+    // The checkbox stays the operator's.
+    EXPECT_TRUE(solution.sequences.at("B").tests.at("b1").enabled);
+}
+
+TEST(SolutionValueCascade, SourceInDisabledSequence)
+{
+    Solution solution = WithDependencies({Reads("B", "b1", "A", "a1")});
+    solution.SetSequenceEnable("A", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {{.sequence = "A", .enabled = false, .disabledTests = {}},
+                                           {.sequence = "B", .enabled = true, .disabledTests = {"b1"}}}));
+}
+
+TEST(SolutionValueCascade, SequenceReaderDisabledWhole)
+{
+    Solution solution = WithDependencies({Reads("C", "", "A", "a2")});
+    solution.SetTestEnable("A", "a2", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {{.sequence = "A", .enabled = true, .disabledTests = {"a2"}},
+                                           {.sequence = "C", .enabled = false, .disabledTests = {}}}));
+    EXPECT_EQ(solution.DisabledBy("C"), Reads("C", "", "A", "a2"));
+    EXPECT_EQ(solution.DisabledBy("C", "c1"), Reads("C", "", "A", "a2"));
+}
+
+TEST(SolutionValueCascade, AllTestsCascaded_SequenceStaysEnabled)
+{
+    Solution solution = WithDependencies({Reads("C", "c1", "A", "a1")});
+    solution.SetTestEnable("A", "a1", false);
+    EXPECT_EQ(solution.DisabledScopes().back(),
+              (DisabledScope {.sequence = "C", .enabled = true, .disabledTests = {"c1"}}));
+}
+
+TEST(SolutionValueCascade, Transitive)
+{
+    // Listed reader first: the cascade doesn't depend on the order of the edges.
+    Solution solution = WithDependencies({Reads("C", "c1", "B", "b1"), Reads("B", "b1", "A", "a1")});
+    solution.SetTestEnable("A", "a1", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {{.sequence = "A", .enabled = true, .disabledTests = {"a1"}},
+                                           {.sequence = "B", .enabled = true, .disabledTests = {"b1"}},
+                                           {.sequence = "C", .enabled = true, .disabledTests = {"c1"}}}));
+    EXPECT_EQ(solution.DisabledBy("C", "c1"), Reads("C", "c1", "B", "b1"));
+}
+
+TEST(SolutionValueCascade, Cycle)
+{
+    Solution solution = WithDependencies({Reads("B", "b1", "A", "a1"), Reads("A", "a1", "B", "b1")});
+    EXPECT_TRUE(solution.DisabledScopes().empty());
+    solution.SetTestEnable("A", "a1", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {{.sequence = "A", .enabled = true, .disabledTests = {"a1"}},
+                                           {.sequence = "B", .enabled = true, .disabledTests = {"b1"}}}));
+    EXPECT_EQ(solution.DisabledBy("A", "a1"), std::nullopt);
+    EXPECT_EQ(solution.DisabledBy("B", "b1"), Reads("B", "b1", "A", "a1"));
+}
+
+// A reader sequence disabled by the cascade disables its tests, and so their readers.
+TEST(SolutionValueCascade, ThroughCascadedSequence)
+{
+    Solution solution = WithDependencies({Reads("B", "b1", "C", "c1"), Reads("C", "", "A", "a1")});
+    solution.SetTestEnable("A", "a1", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {{.sequence = "A", .enabled = true, .disabledTests = {"a1"}},
+                                           {.sequence = "B", .enabled = true, .disabledTests = {"b1"}},
+                                           {.sequence = "C", .enabled = false, .disabledTests = {}}}));
+    EXPECT_EQ(solution.DisabledBy("B", "b1"), Reads("B", "b1", "C", "c1"));
+}
+
+// A test's own cause wins over its sequence's.
+TEST(SolutionValueCascade, TestCauseWinsOverSequence)
+{
+    // Operator flag on the test, cascade on its sequence.
+    Solution solution = WithDependencies({Reads("C", "", "A", "a1")});
+    solution.SetTestEnable("A", "a1", false);
+    solution.SetTestEnable("C", "c1", false);
+    EXPECT_EQ(solution.DisabledBy("C", "c1"), std::nullopt);
+    EXPECT_EQ(solution.DisabledBy("C"), Reads("C", "", "A", "a1"));
+
+    // Cascade on both: the test keeps the read that disabled it.
+    solution = WithDependencies({Reads("C", "c1", "A", "a1"), Reads("C", "", "A", "a2")});
+    solution.SetTestEnable("A", "a1", false);
+    solution.SetTestEnable("A", "a2", false);
+    EXPECT_EQ(solution.DisabledBy("C", "c1"), Reads("C", "c1", "A", "a1"));
+    EXPECT_EQ(solution.DisabledBy("C"), Reads("C", "", "A", "a2"));
+}
+
+TEST(SolutionValueCascade, ReEnablingSourceBringsReadersBack)
+{
+    Solution solution = WithDependencies({Reads("B", "b1", "A", "a1"), Reads("C", "", "B", "b1")});
+    solution.SetTestEnable("A", "a1", false);
+    ASSERT_EQ(solution.DisabledScopes().size(), 3u);
+    solution.SetTestEnable("A", "a1", true);
+    EXPECT_TRUE(solution.DisabledScopes().empty());
+    EXPECT_EQ(solution.DisabledBy("C"), std::nullopt);
+}
+
+TEST(SolutionValueCascade, OperatorFlagWinsTheCause)
+{
+    Solution solution = WithDependencies({Reads("B", "b1", "A", "a1")});
+    solution.SetTestEnable("A", "a1", false);
+    solution.SetTestEnable("B", "b1", false);
+    EXPECT_EQ(solution.DisabledBy("B", "b1"), std::nullopt);
+}
+
+TEST(SolutionValueCascade, ResetStatesGraysReaders)
+{
+    Solution solution = WithDependencies({Reads("B", "b1", "A", "a1"), Reads("C", "", "A", "a1")});
+    solution.SetTestEnable("A", "a1", false);
+    solution.ResetStates(1);
+    EXPECT_EQ(solution.sequences.at("A").tests.at("a1").state[1], ExecutionState::disabled);
+    EXPECT_EQ(solution.sequences.at("B").state[1], ExecutionState::idle);
+    EXPECT_EQ(solution.sequences.at("B").tests.at("b1").state[1], ExecutionState::disabled);
+    EXPECT_EQ(solution.sequences.at("B").tests.at("b2").state[1], ExecutionState::idle);
+    EXPECT_EQ(solution.sequences.at("C").state[1], ExecutionState::disabled);
+    EXPECT_EQ(solution.sequences.at("C").tests.at("c1").state[1], ExecutionState::disabled);
+}
+
+// The cascade follows value edges only.
+TEST(SolutionValueCascade, IgnoresRunEdges)
+{
+    Solution solution = WithDependencies({{"A", "a1", "A", "a1", Dependency::Kind::run, ""}});
+    solution.SetTestEnable("A", "a1", false);
+    EXPECT_EQ(solution.DisabledScopes(),
+              (std::vector<DisabledScope> {{.sequence = "A", .enabled = true, .disabledTests = {"a1"}}}));
+}
+
+// =============================================================================
+// Mandatory scopes (ToBeEnabled): they, and what they need to run, can't be disabled
+// =============================================================================
+
+namespace {
+/// A mandatory scope; an empty test is the sequence.
+Dependency Mandatory(const std::string& sequence, const std::string& test)
+{
+    return {sequence, test, sequence, test, Dependency::Kind::run, ""};
+}
+}    // namespace
+
+TEST(SolutionMandatory, Test)
+{
+    const Solution solution = WithDependencies({Mandatory("A", "a1")});
+    EXPECT_EQ(solution.RequiredBy("A", "a1"), Mandatory("A", "a1"));
+    // Its sequence holds it.
+    EXPECT_EQ(solution.RequiredBy("A"), Mandatory("A", "a1"));
+    EXPECT_EQ(solution.RequiredBy("A", "a2"), std::nullopt);
+    EXPECT_EQ(solution.RequiredBy("B"), std::nullopt);
+}
+
+TEST(SolutionMandatory, SequenceLocksItsTests)
+{
+    const Solution solution = WithDependencies({Mandatory("A", "")});
+    EXPECT_EQ(solution.RequiredBy("A"), Mandatory("A", ""));
+    for (const auto* test : {"a1", "a2", "a3"}) {
+        EXPECT_EQ(solution.RequiredBy("A", test), Mandatory("A", "")) << test;
+    }
+    EXPECT_EQ(solution.RequiredBy("C", "c1"), std::nullopt);
+}
+
+TEST(SolutionMandatory, ValueSourcesTransitively)
+{
+    const Solution solution =
+      WithDependencies({Mandatory("B", "b1"), Reads("B", "b1", "A", "a1"), Reads("A", "a1", "C", "c1")});
+    EXPECT_EQ(solution.RequiredBy("A", "a1"), Mandatory("B", "b1"));
+    EXPECT_EQ(solution.RequiredBy("C", "c1"), Mandatory("B", "b1"));
+    EXPECT_EQ(solution.RequiredBy("C"), Mandatory("B", "b1"));
+    EXPECT_EQ(solution.RequiredBy("A", "a2"), std::nullopt);
+    // A reader of a mandatory test isn't required.
+    const Solution reader = WithDependencies({Mandatory("A", "a1"), Reads("B", "b1", "A", "a1")});
+    EXPECT_EQ(reader.RequiredBy("B", "b1"), std::nullopt);
+}
+
+// Its sequence's body reads a value: that source holds the whole sequence, so the mandatory test.
+TEST(SolutionMandatory, ThroughCascadedSequence)
+{
+    Solution solution = WithDependencies({Mandatory("C", "c1"), Reads("C", "", "A", "a2")});
+    EXPECT_EQ(solution.RequiredBy("A", "a2"), Mandatory("C", "c1"));
+    solution.SetTestEnable("A", "a2", false);
+    EXPECT_EQ(solution.EnableRequired(), (Names {"A/a2"}));
+}
+
+TEST(SolutionMandatory, MandatorySequenceReaderSource)
+{
+    const Solution solution = WithDependencies({Mandatory("A", ""), Reads("A", "a2", "C", "c1")});
+    EXPECT_EQ(solution.RequiredBy("C", "c1"), Mandatory("A", ""));
+}
+
+TEST(SolutionMandatory, CycleWithMandatory)
+{
+    Solution solution =
+      WithDependencies({Mandatory("A", "a1"), Reads("A", "a1", "B", "b1"), Reads("B", "b1", "A", "a1")});
+    EXPECT_EQ(solution.RequiredBy("B", "b1"), Mandatory("A", "a1"));
+    solution.SetTestEnable("B", "b1", false);
+    EXPECT_EQ(solution.EnableRequired(), (Names {"B/b1"}));
+    EXPECT_TRUE(solution.DisabledScopes().empty());
+}
+
+TEST(SolutionMandatory, UnknownScopeThrows)
+{
+    const Solution solution = WithDependencies({Mandatory("A", "a1")});
+    EXPECT_THROW((void)solution.RequiredBy("Z"), std::out_of_range);
+    EXPECT_THROW((void)solution.RequiredBy("A", "zz"), std::out_of_range);
+}
+
+TEST(SolutionMandatory, EnableRequiredFollowsChains)
+{
+    // Two hops: b1 reads a1, which reads c1, in a disabled sequence.
+    Solution chain =
+      WithDependencies({Mandatory("B", "b1"), Reads("B", "b1", "A", "a1"), Reads("A", "a1", "C", "c1")});
+    chain.SetSequenceEnable("C", false);
+    EXPECT_EQ(chain.EnableRequired(), (Names {"C"}));
+
+    // Two disabled sources: the second needs another pass.
+    Solution sources =
+      WithDependencies({Mandatory("B", "b1"), Reads("B", "b1", "A", "a1"), Reads("B", "b1", "C", "c1")});
+    sources.SetTestEnable("A", "a1", false);
+    sources.SetTestEnable("C", "c1", false);
+    EXPECT_EQ(sources.EnableRequired(), (Names {"A/a1", "C/c1"}));
+    EXPECT_TRUE(sources.DisabledScopes().empty());
+}
+
+TEST(SolutionMandatory, EnableRequired)
+{
+    Solution none = WithDependencies({Mandatory("A", "a1")});
+    none.SetTestEnable("A", "a2", false);
+    EXPECT_TRUE(none.EnableRequired().empty());
+
+    Solution test = WithDependencies({Mandatory("A", "a1")});
+    test.SetTestEnable("A", "a1", false);
+    EXPECT_EQ(test.EnableRequired(), (Names {"A/a1"}));
+    EXPECT_TRUE(test.sequences.at("A").tests.at("a1").enabled);
+
+    // A mandatory sequence gets all its tests back.
+    Solution sequence = WithDependencies({Mandatory("A", "")});
+    sequence.SetSequenceEnable("A", false);
+    sequence.SetTestEnable("A", "a2", false);
+    EXPECT_EQ(sequence.EnableRequired(), (Names {"A", "A/a2"}));
+
+    // Its sequence, and the value source that keeps it off.
+    Solution source = WithDependencies({Mandatory("A", "a1"), Reads("A", "a1", "C", "c1")});
+    source.SetSequenceEnable("A", false);
+    source.SetTestEnable("C", "c1", false);
+    EXPECT_EQ(source.EnableRequired(), (Names {"A", "C/c1"}));
+    EXPECT_TRUE(source.DisabledScopes().empty());
+}
+
+TEST(SolutionMandatory, ReplaceWithEnablesRequired)
+{
+    Solution solution = FromJson(s_splitGeneration);
+    solution.SetTestEnable("A", "a1", false);
+    Solution fresh     = FromJson(s_splitGeneration);
+    fresh.dependencies = {Mandatory("A", "a1")};
+    EXPECT_EQ(solution.ReplaceWith(std::move(fresh), 1), (Names {"A/a1"}));
+    EXPECT_TRUE(solution.sequences.at("A").tests.at("a1").enabled);
+    EXPECT_EQ(solution.sequences.at("A").tests.at("a1").state[1], ExecutionState::idle);
 }

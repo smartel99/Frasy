@@ -4,7 +4,8 @@
 --- UUT 1 passes everything it runs, UUT 2 fails a measurement and a handshake, UUT 3 aborts at the link check,
 --- in the last sequence.
 --- Every test pauses when executing (Context.values.gui.pace ms, 400 by default) so progress can be followed.
---- Toggle sequences and tests in the Test Viewer (F6) between runs: they are skipped and shown disabled.
+--- Toggle sequences and tests in the Test Viewer (F6) between runs: they end disabled. Power's Supply is mandatory:
+--- neither it nor Power can be unticked.
 
 local function Pace()
     if Context.info.stage ~= Stage.execution then return end
@@ -17,6 +18,7 @@ local function IsUut(uut) return Context.info.uut == uut end
 Sequence("Power", function()
     Requires(Sequence():ToBeFirst())
     Test("Supply", function()
+        Requires(Test():ToBeEnabled())
         Pace()
         Expect(3.3, "Supply voltage"):ToBeInRange(3.2, 3.4)
     end)
@@ -37,7 +39,7 @@ Sequence("Measurements", function()
     Requires(Sequence("Power"):ToPass())
     Test("Voltage", function()
         Pace()
-        Expect(5.0, "Rail voltage"):ToBeInPercentage(5.0, 2.0)
+        Expect(5.0, "Rail voltage"):ToBeInPercentage(5.0, 2.0):ExportAs("rail")
     end)
     Test("Frequency", function()
         Pace()
@@ -49,7 +51,8 @@ Sequence("Measurements", function()
     end)
 end)
 
--- Skipped on UUT 2, with its tests: its required sequence failed.
+-- Skipped on UUT 2, with its tests: its required sequence failed. Gain reads the rail voltage: toggling Voltage off
+-- disables Gain too.
 Sequence("Calibration", function()
     Requires(Sequence("Measurements"):ToPass())
     Test("Offset", function()
@@ -58,8 +61,9 @@ Sequence("Calibration", function()
     end)
     Test("Gain", function()
         Requires(Test("Offset"):ToPass())
+        local rail = Sequence("Measurements"):Test("Voltage"):Value("rail")
         Pace()
-        Expect(1.0, "Gain"):ToBeInPercentage(1.0, 1.0)
+        Expect(rail / 5.0, "Gain"):ToBeInPercentage(1.0, 1.0)
     end)
 end)
 
@@ -86,12 +90,4 @@ Sequence("Communication", function()
         Requires(Test("Link"):ToPass())
         Pace()
     end)
-end)
-
--- Disables one of its own tests from Lua. A test-level Disable needs the test registered: tests are registered
--- when their sequence's body runs, so it is done here, after the Test() calls.
-Sequence("Optional", function()
-    Test("Basic", function() Pace() end)
-    Test("Extended", function() Pace() end)
-    if Context.info.stage == Stage.execution then Orchestrator.Disable("Optional", "Extended") end
 end)

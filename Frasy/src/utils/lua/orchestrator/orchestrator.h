@@ -67,6 +67,7 @@ public:
     static constexpr std::string_view debugSubdirectory = "debug";
     static constexpr std::string_view lastSubdirectory  = "last";
     static constexpr std::string_view solutionFile      = "lua/solution.json";
+    static constexpr std::string_view dependenciesFile  = "lua/dependencies.json";
 
     /** Where a finished board ends up, given its report. */
     struct ReportOutcome {
@@ -137,8 +138,9 @@ public:
      * @param sequence name of the sequence that hold the test
      * @param test name of the test
      * @param enable state of the test
-     * @return false if a run is in progress (it uses the flags of its start), or the test is unknown (e.g. name
-     *         from a copy taken before a regeneration); nothing changed
+     * @return false if a run is in progress (it uses the flags of its start), the test is unknown (e.g. name
+     *         from a copy taken before a regeneration), or disabling it would keep a mandatory scope
+     *         (`ToBeEnabled()`) from running (see Models::Solution::RequiredBy()); nothing changed
      */
     bool setTestEnable(const std::string& sequence, const std::string& test, bool enable);
 
@@ -147,7 +149,8 @@ public:
      * Use getSolution() to know a sequence state
      * @param sequence name of the sequence
      * @param enable state of the sequence
-     * @return false if a run is in progress or the sequence is unknown, nothing changed
+     * @return false if a run is in progress, the sequence is unknown, or disabling it would keep a mandatory scope
+     *         from running; nothing changed
      */
     bool setSequenceEnable(const std::string& sequence, bool enable);
 
@@ -252,8 +255,7 @@ private:
 
     /// Start of a run: states back to idle (or disabled), disabled UUTs disabled everywhere.
     void resetRunStates();
-    /// Write the run's disabled scopes into a validation or execution state's operator selection, which Lua's
-    /// Orchestrator.Enable can't override.
+    /// Write the run's disabled scopes into a validation or execution state's operator selection.
     void pushSelection(sol::state_view lua) const;
     bool runStageGenerate(bool regenerate = false);
     bool runStageVerify(sol::state_view team);

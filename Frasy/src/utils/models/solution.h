@@ -20,6 +20,7 @@
 #include "utils/report/result_value.h"
 
 #include <istream>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -36,6 +37,23 @@ struct DisabledScope {
     bool operator==(const DisabledScope&) const = default;
 };
 
+/// A scope that depends on another, recorded at generation (`lua/dependencies.json`).
+struct Dependency {
+    enum class Kind {
+        value,    //!< `from` reads a value of `to`.
+        run,      //!< `from` is mandatory (`ToBeEnabled()`); always to itself.
+    };
+
+    std::string fromSequence;
+    std::string fromTest;    //!< Empty for a sequence.
+    std::string toSequence;
+    std::string toTest;    //!< Empty for a sequence.
+    Kind        kind = Kind::value;
+    std::string name;    //!< The value read; empty for `run`.
+
+    bool operator==(const Dependency&) const = default;
+};
+
 struct Solution {
     using subsequence = std::pair<std::string, std::vector<std::vector<std::string>>>;
     using section     = std::vector<std::vector<subsequence>>;
@@ -43,6 +61,7 @@ struct Solution {
     std::vector<section>                      sections      = {};
     std::unordered_map<std::string, Sequence> sequences     = {};
     std::vector<std::string>                  sequenceOrder = {};    //!< Execution order of `sequences`.
+    std::vector<Dependency>                   dependencies  = {};
 
     void Clear();
 
@@ -53,10 +72,24 @@ struct Solution {
     [[nodiscard]] static Solution FromGeneration(std::istream& generation);
 
     /**
-     * Replace with `fresh`, keeping enable flags of entries that still exist, states reset for `uutCount`.
-     * Left untouched if it throws.
+     * Replace `dependencies` with the generation's (`lua/dependencies.json`, `null` when there are none).
+     * Throws on malformed input, an unknown kind or a scope missing from the solution, leaving them untouched.
      */
-    void ReplaceWith(Solution&& fresh, std::size_t uutCount);
+    void LoadDependencies(std::istream& generation);
+
+    /**
+     * Replace with `fresh`, keeping enable flags of entries that still exist, then enabling what the product requires
+     * (see EnableRequired()), states reset for `uutCount`. Left untouched if it throws.
+     * @return the scopes enabled again, as EnableRequired()
+     */
+    std::vector<std::string> ReplaceWith(Solution&& fresh, std::size_t uutCount);
+
+    /**
+     * Enable what mandatory scopes (`ToBeEnabled()`) need: themselves, their sequence, every test of a mandatory
+     * sequence, and the value sources these read.
+     * @return the scopes enabled, as "Sequence" or "Sequence/Test", in the order they were enabled
+     */
+    std::vector<std::string> EnableRequired();
 
     /// Add a sequence if missing, keeping first-appearance order.
     Sequence& AddSequence(const std::string& sequence);
@@ -65,7 +98,7 @@ struct Solution {
 
     /// Copy enable flags of sequences and tests that also exist in `other`.
     void CopyEnableStates(const Solution& other);
-    /// Size every state vector to `uutCount + 1` (UUTs are 1-based), set to idle or disabled.
+    /// Size every state vector to `uutCount + 1` (UUTs are 1-based), set to idle or disabled (see DisabledScopes()).
     void ResetStates(std::size_t uutCount);
 
     /**
@@ -99,8 +132,24 @@ struct Solution {
     void SetSequenceEnable(const std::string& sequence, bool enabled);
     void SetTestEnable(const std::string& sequence, const std::string& test, bool enabled);
 
-    /// What isn't enabled, in execution order. Empty when everything is enabled.
+    /**
+     * What is disabled, in execution order: the operator's flags, then every scope that reads a value of a disabled
+     * one, transitively. A read from a sequence body disables the sequence. Empty when everything is enabled.
+     */
     [[nodiscard]] std::vector<DisabledScope> DisabledScopes() const;
+
+    /**
+     * The value dependency that disabled a scope; a test with no cause of its own answers for its sequence.
+     * nullopt when the scope is enabled, or disabled by the operator's own flags (which win over a cascade).
+     */
+    [[nodiscard]] std::optional<Dependency> DisabledBy(const std::string& sequence, const std::string& test = {}) const;
+
+    /**
+     * The mandatory scope (its `run` dependency) that disabling a scope would keep from running, so it can't be
+     * disabled: disabling it, through the value cascade, would disable a mandatory scope, its sequence, or a test of
+     * a mandatory sequence. nullopt when it can be disabled. Enabling never breaks one. Throws for an unknown scope.
+     */
+    [[nodiscard]] std::optional<Dependency> RequiredBy(const std::string& sequence, const std::string& test = {}) const;
 };
 }    // namespace Frasy::Models
 

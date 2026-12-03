@@ -12,7 +12,8 @@
 --- General Public License for more details.
 --- You should have received a copy of the GNU General Public License along with this program. If
 --- not, see <a href=https://www.gnu.org/licenses/>https://www.gnu.org/licenses/</a>.
-return function(output)
+return function(output, dependencies)
     local order = Orchestrator.Generate()
     SaveAsJson(order, output)
+    if dependencies ~= nil then SaveAsJson(Orchestrator.GetDependencies(), dependencies) end
 end

@@ -51,6 +51,13 @@ This is exposed to Lua as `Context.info.stage`, and many SDK functions behave di
 8. Hardware I/O calls (IB `Upload`/`Download`, DAQ measurements, etc.) are no-ops — they are guarded by `if Context.info.stage ~= Stage.execution then return end` and return dummy values without touching hardware.
 9. All collected order requirements and sync points are processed by the sort algorithm.
 10. The **Solution** is produced and optionally saved to `lua/solution.json`.
+11. The dependencies between scopes are saved to `lua/dependencies.json`: every successful `X:Value(name)` read
+    records that the reading scope depends on `X`.
+
+!!! note "Dependencies"
+    Only reads that run at generation are seen: a read behind a condition that is false at generation, or one made
+    through `Orchestrator.GetValue()`, is not recorded. A scope reading its own value records nothing. A sequence
+    body that raises aborts generation, so a value read there only works if its source was generated first.
 
 ### Forward References
 
@@ -133,6 +140,10 @@ A `disabled` test makes the sequence `incomplete`; a `skipped` test doesn't chan
 means the test did not apply to this run.
 
 A test that records a failed expectation and then hits an unmet requirement is `fail`, not `skipped`.
+
+For requirements, a `disabled` scope counts as passed, and so does a sequence that is `incomplete`
+because some of its tests are disabled: their dependents still run (see
+[Requirements](../lua-reference/requirements.md)). `HasPassed()` still returns the real result.
 
 !!! note "Teams"
     Team synchronization still sends anything other than `pass` as a failure. A test that is
@@ -242,11 +253,14 @@ Sequences and tests are enabled by default. `state` vectors are indexed by UUT (
 
 ### Building the Solution
 
-Generation writes `lua/solution.json`, then the orchestrator builds the model in two steps:
+Generation writes `lua/solution.json` and `lua/dependencies.json`, then the orchestrator builds the model in three
+steps. Both files are deleted first, so a failed write fails the generation instead of loading the previous one.
 
 ```cpp
 // Parse; throws on invalid or malformed input, leaving the current solution untouched.
 auto fresh = Models::Solution::FromGeneration(file);
+// Edges { from, to, kind, name }; throws on an unknown kind or scope.
+fresh.LoadDependencies(dependenciesFile);
 // Keep enable flags of entries that still exist, size the per-UUT states, then replace.
 m_solution.ReplaceWith(std::move(fresh), uutCount);
 ```
@@ -293,7 +307,7 @@ The orchestrator updates these states live during a run, from the events Lua rep
 Enable flags are set on the orchestrator's solution, between runs:
 
 ```cpp
-m_orchestrator.setSequenceEnable("Power On", false);                   // false if running or unknown
+m_orchestrator.setSequenceEnable("Power On", false);                   // false if running, unknown or mandatory
 m_orchestrator.setTestEnable("Power On", "Check Voltage", false);
 ```
 
@@ -303,29 +317,38 @@ m_orchestrator.setTestEnable("Power On", "Check Voltage", false);
   until it ends.
 - Only disabled entries are written: with nothing disabled, Lua sees an empty selection.
 - Disabled scopes are shown `disabled` from the start of the run, and Lua skips them with reason "Disabled".
+- A scope that reads a value of a disabled scope (an edge of `lua/dependencies.json`) is disabled too, transitively:
+  a test reading it disables the test, a sequence body reading it disables the sequence. The operator's checkboxes
+  don't change, so enabling the source again brings its readers back. `Models::Solution::DisabledBy()` gives the
+  value dependency that disabled a scope; a test with no cause of its own answers for its sequence.
+- A `Value()` read of a disabled scope that generation didn't see (behind a condition false at generation) raises
+  "Undetected dependency: ... make the read unconditional". At validation it fails the validation, so no UUT
+  executes (they all end in error); at execution, it stops the run of that UUT.
+- A scope that calls `Requires(Test():ToBeEnabled())` or `Requires(Sequence():ToBeEnabled())` is mandatory (a `run`
+  edge to itself in `lua/dependencies.json`). The setters refuse to disable anything whose disabling, through the
+  value cascade, would disable a mandatory scope, its sequence, or a test of a mandatory sequence, and log which
+  mandatory scope needs it (`Models::Solution::RequiredBy()`). Enabling is never refused. After a regeneration,
+  mandatory scopes the operator had disabled, and what they need, are enabled again (`EnableRequired()`), with a
+  warning in the log; a sequence enabled again runs its enabled tests again too.
 
-In Lua, `Orchestrator.Enable(sequence[, test])` / `Orchestrator.Disable(sequence[, test])` change the product's
-own list (`enable_list`) during a run. A scope runs only if both the operator's selection and that list enable it:
-Lua can disable more, but **the operator wins**. `Enable` on a scope the operator disabled leaves it disabled and
-logs a warning.
+Only the operator enables and disables scopes, so a run disables the same scopes on every UUT. Scripts can't:
+`Orchestrator.Enable` / `Orchestrator.Disable` were removed and raise an error saying so. A script that must not
+run a scope on some UUTs uses a requirement instead (`Requires(...)`, see
+[Requirements](../lua-reference/requirements.md)): the scope is then `skipped`.
 
 ```lua
--- enable_list = { [sequence] = { enabled = boolean, tests = { [test] = { enabled = boolean } } } }
-Orchestrator.Disable("Power On")                       -- keeps the flags of its tests
-Orchestrator.Disable("Power On", "Check Voltage")
+-- Context.orchestrator.selection, written by the host and read-only for scripts:
+-- { [sequence] = { enabled = boolean, tests = { [test] = { enabled = boolean } } } }
 ```
 
-- A missing sequence or test entry is enabled.
-- Products go through `Enable` / `Disable`: the shape of `enable_list` is internal and may change.
-- A test-level call needs the test to be registered: tests are registered when their sequence's body runs, so
-  call it from that body (after its `Test()` calls) or later. Otherwise it raises `BadScope`.
+- A missing sequence or test entry is enabled. A disabled sequence disables its tests, whatever their entries.
 
 A disabled scope's result is `disabled`, and the sequence holding a disabled test is `incomplete`
 (see [Scope Results](#scope-results)).
 
 The `test_viewer` demo product (`demo_mode/src/lua/user/test_viewer/`) reaches every execution state but
-`waiting` and `error` on its 3 UUTs, disables a test from Lua, and is meant to be toggled from the Test Viewer
-(++f6++) between runs. Each test pauses `Context.values.gui.pace` milliseconds (400 by default) so progress
+`waiting` and `error` on its 3 UUTs: `disabled` and `incomplete` once toggled from the Test Viewer (++f6++)
+between runs. Calibration's `Gain` reads Measurements' `Voltage` value: toggling `Voltage` off disables `Gain` too. Each test pauses `Context.values.gui.pace` milliseconds (400 by default) so progress
 can be followed.
 
 ---

@@ -35,7 +35,10 @@ function ScopeRequirement:Test(name)
 end
 
 function ScopeRequirement:Value(name)
-    return self.orchestrator.GetValue(self.scope, name)
+    local value = self.orchestrator.GetValue(self.scope, name)
+    -- Only successful reads: a read that raises is retried by generation.
+    self.orchestrator.AddDependency(self.orchestrator.GetScope(), self.scope, "value", name)
+    return value
 end
 
 function ScopeRequirement:ToBeFirst()
@@ -74,6 +77,13 @@ end
 
 function ScopeRequirement:HasPassed()
     return true
+end
+
+--- Makes the current scope mandatory: the operator can't disable it. Another scope fails generation, once every
+--- body has run (an error here would only make generation retry the body).
+function ScopeRequirement:ToBeEnabled()
+    self.orchestrator.AddDependency(self.orchestrator.GetScope(), self.scope, "run")
+    return RuntimeRequirement:New(function() return true end)
 end
 
 function ScopeRequirement:ToPass()

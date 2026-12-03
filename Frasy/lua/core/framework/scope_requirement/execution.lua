@@ -14,20 +14,14 @@
 --- not, see <a href=https://www.gnu.org/licenses/>https://www.gnu.org/licenses/</a>.
 
 local RuntimeRequirement = require("lua/core/framework/runtime_requirement")
+local ScopeResult        = require("lua/core/framework/scope_result")
+local Describe           = require("lua/core/framework/scope").Describe
 
 --- @class ScopeRequirement
 --- @field orchestrator Orchestrator
 --- @field scope Scope
 local ScopeRequirement   = {}
 ScopeRequirement.__index = ScopeRequirement
-
---- The scope as written in skip reasons: `Sequence "S"` or `Test "T" of sequence "S"`.
----@param scope Scope
----@return string
-local function Describe(scope)
-    if scope.test == nil then return string.format('Sequence "%s"', tostring(scope.sequence)) end
-    return string.format('Test "%s" of sequence "%s"', tostring(scope.test), tostring(scope.sequence))
-end
 
 function ScopeRequirement:New(orchestrator, scope)
     return setmetatable({ orchestrator = orchestrator, scope = scope }, ScopeRequirement)
@@ -77,8 +71,22 @@ function ScopeRequirement:HasPassed()
     return self.orchestrator.HasPassed(self.scope)
 end
 
+--- For ToPass / ToFail, a disabled scope counts as passed, so its dependents still run. So does a sequence that is
+--- incomplete because some of its tests are disabled. HasPassed / HasFailed keep the real result.
+---@param requirement ScopeRequirement
+local function CountsAsPassed(requirement)
+    local result = requirement.orchestrator.GetResult(requirement.scope)
+    return result == ScopeResult.Value.Pass or result == ScopeResult.Value.Disabled
+               or result == ScopeResult.Value.Incomplete
+end
+
+function ScopeRequirement:ToBeEnabled()
+    -- Checked at generation; a running scope is enabled.
+    return RuntimeRequirement:New(function() return true end)
+end
+
 function ScopeRequirement:ToPass()
-    return RuntimeRequirement:New(function() return self.orchestrator.HasPassed(self.scope) end,
+    return RuntimeRequirement:New(function() return CountsAsPassed(self) end,
         string.format("%s has not passed", Describe(self.scope)))
 end
 
@@ -87,15 +95,15 @@ function ScopeRequirement:HasFailed()
 end
 
 function ScopeRequirement:ToFail()
-    return RuntimeRequirement:New(function() return not self.orchestrator.HasPassed(self.scope) end,
-        string.format("%s has passed", Describe(self.scope)))
+    return RuntimeRequirement:New(function() return not CountsAsPassed(self) end,
+        string.format("%s has not failed", Describe(self.scope)))
 end
 
+--- Unmet only for a skipped scope: a disabled one counts as passed.
 function ScopeRequirement:ToBeComplete()
-    -- Cannot perform multiple tests for same board for now
-    -- Thus, this scope must always be done after its target
-    return RuntimeRequirement:New(function() return not self.orchestrator.HasBeenSkipped(self.scope) end,
-        string.format("%s has been skipped", Describe(self.scope)))
+    return RuntimeRequirement:New(function()
+        return self.orchestrator.GetResult(self.scope) ~= ScopeResult.Value.Skipped
+    end, string.format("%s has been skipped", Describe(self.scope)))
 end
 
 return ScopeRequirement

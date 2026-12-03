@@ -34,8 +34,12 @@ if Context.orchestrator == nil then
         values = {},
         order_requirements = {},
         sync_requirements = {},
+        dependencies = {},
     }
 end
+
+--- Scope.Describe(), mid-sentence.
+local function Describe(scope) return (Scope.Describe(scope):gsub("^%u", string.lower)) end
 
 local function ErrorHandler(err)
     if type(err) ~= "table" then
@@ -61,11 +65,14 @@ local function KeepTraceback(err)
     return tostring(err) .. "\r\n" .. traceback
 end
 
---- Whether @p scope is enabled in @p list:
---- { [sequence] = { enabled = boolean, tests = { [test] = { enabled = boolean } } } }.
---- A missing list, sequence or test entry is enabled.
-local function IsEnabledIn(list, scope)
-    local sequence = list and list[scope.sequence]
+--- Whether @p scope is enabled in the selection, written by the host (read-only here): the operator's choice plus the
+--- readers of a disabled value. { [sequence] = { enabled = boolean, tests = { [test] = { enabled = boolean } } } }.
+--- A missing selection, sequence or test entry is enabled.
+local function IsScopeEnabled(scope)
+    if not Orchestrator.HasScope(scope) then
+        error(NotFound())
+    end
+    local sequence = Context.orchestrator.selection and Context.orchestrator.selection[scope.sequence]
     if sequence == nil then
         return true
     end
@@ -74,26 +81,6 @@ local function IsEnabledIn(list, scope)
     end
     local test = sequence.tests and sequence.tests[scope.test]
     return test == nil or test.enabled ~= false
-end
-
---- Enabled in both the operator's selection (written by the host, read-only here) and enable_list
---- (Orchestrator.Enable / Disable): Lua can disable more, never what the operator disabled.
-local function IsScopeEnabled(scope)
-    if not Orchestrator.HasScope(scope) then
-        error(NotFound())
-    end
-    return IsEnabledIn(Context.orchestrator.selection, scope) and IsEnabledIn(Context.orchestrator.enable_list, scope)
-end
-
---- Entry of a sequence in enable_list, created enabled if missing.
-local function EnableListEntry(sequence)
-    local entry = Context.orchestrator.enable_list[sequence]
-    if entry == nil then
-        entry = { enabled = true, tests = {} }
-        Context.orchestrator.enable_list[sequence] = entry
-    end
-    entry.tests = entry.tests or {}
-    return entry
 end
 
 --- Copy of a scope or expectation result holding only the fields of @p format.
@@ -341,6 +328,7 @@ end
 
 function Orchestrator.Generate()
     Log.D("Generation")
+    Context.orchestrator.dependencies = {}
     local sd = {} -- sequences dependencies
     local td = {} -- tests dependencies
     local ss = {} -- sequences synchronization
@@ -429,6 +417,14 @@ function Orchestrator.Generate()
         end
     end
     Context.orchestrator.scope = nil
+    for _, d in ipairs(Context.orchestrator.dependencies) do
+        if d.kind == "run" and (d.from.sequence ~= d.to.sequence or d.from.test ~= d.to.test) then
+            error(GenerationError(string.format(
+                "ToBeEnabled() only applies to the current scope, but %s asks it of %s. Use "
+                    .. "Requires(Test():ToBeEnabled()) in a test, Requires(Sequence():ToBeEnabled()) in a sequence body.",
+                Describe(d.from), Describe(d.to))))
+        end
+    end
     local edges = { first = { sequence = nil, tests = {} }, last = { sequence = nil, tests = {} } }
 
     for _, requirement in ipairs(Context.orchestrator.order_requirements) do
@@ -699,10 +695,46 @@ function Orchestrator.SetValue(scope, name, value)
 end
 
 function Orchestrator.GetValue(scope, name)
+    -- The host disables the readers generation saw; any other read of a disabled scope is a bug of the product.
+    if Context.info.stage ~= Stage.generation and Orchestrator.HasScope(scope) and not IsScopeEnabled(scope) then
+        local reader = Orchestrator.GetScope()
+        error(GenericError(string.format(
+            "Undetected dependency: %s reads \"%s\" of %s, which is disabled. Generation didn't see this read, so "
+                .. "the reader wasn't disabled with it: make the read unconditional.",
+            reader and Describe(reader) or "a script", tostring(name), Describe(scope))))
+    end
     if not Orchestrator.HasValue(scope, name) then
         error(NotFound())
     end
     return Context.orchestrator.values[scope.sequence][scope.test][name]
+end
+
+--- Record that @p from depends on @p to, once. Nothing is recorded outside a scope, nor a scope reading its own
+--- value.
+---@param kind string "value" (reads a value of) or "run" (to itself: the scope is mandatory)
+---@param name any The value read, for "value"; kept as a string
+function Orchestrator.AddDependency(from, to, kind, name)
+    if from == nil then return end
+    if kind == "value" and from.sequence == to.sequence and from.test == to.test then return end
+    if name ~= nil then name = tostring(name) end
+    for _, d in ipairs(Context.orchestrator.dependencies) do
+        if d.from.sequence == from.sequence and d.from.test == from.test and d.to.sequence == to.sequence
+            and d.to.test == to.test and d.kind == kind and d.name == name then
+            return
+        end
+    end
+    -- Copies: scopes can change after the call (ScopeRequirement:Test()).
+    table.insert(Context.orchestrator.dependencies, {
+        from = { sequence = from.sequence, test = from.test },
+        to = { sequence = to.sequence, test = to.test },
+        kind = kind,
+        name = name,
+    })
+end
+
+--- The dependencies recorded by the last Generate().
+function Orchestrator.GetDependencies()
+    return Context.orchestrator.dependencies
 end
 
 function Orchestrator.AddOrderRequirement(requirement)
@@ -752,7 +784,8 @@ function Orchestrator.GetScope()
     return Context.orchestrator.scope
 end
 
-function Orchestrator.HasPassed(scope)
+---@return ScopeResult
+local function ResultOf(scope)
     if not Orchestrator.HasScope(scope) then
         error(NotFound(scope:ToString()))
     end
@@ -760,42 +793,30 @@ function Orchestrator.HasPassed(scope)
     if scope.test ~= nil then
         s = s.tests[scope.test]
     end
-    return s.result:HasPassed()
+    return s.result
+end
+
+--- Internal: the scope's result value (ScopeResult.Value).
+function Orchestrator.GetResult(scope)
+    return ResultOf(scope).result
+end
+
+function Orchestrator.HasPassed(scope)
+    return ResultOf(scope):HasPassed()
 end
 
 function Orchestrator.HasBeenSkipped(scope)
-    if not Orchestrator.HasScope(scope) then
-        error(NotFound(scope:ToString()))
-    end
-    local s = Context.orchestrator.sequences[scope.sequence]
-    if scope.test ~= nil then
-        s = s.tests[scope.test]
-    end
-    return s.result:IsSkipped()
+    return ResultOf(scope):IsSkipped()
 end
 
---- Set the enable flag of a sequence (`test` nil) or of a test. A sequence keeps its tests' flags.
---- Enabling doesn't override the operator's selection.
-local function SetScopeEnabled(sequence, test, enabled)
-    local scope = Scope:New(sequence, test)
-    if not Orchestrator.HasScope(scope) then
-        error(BadScope("S: %s, T: %s", tostring(sequence), tostring(test)))
-    end
-    if enabled and not IsEnabledIn(Context.orchestrator.selection, scope) then
-        Log.W(string.format("%s was disabled by the operator: it stays disabled", scope:ToString()))
-    end
-    local entry = EnableListEntry(sequence)
-    if test == nil then
-        entry.enabled = enabled
-    else
-        entry.tests[test] = { enabled = enabled }
-    end
+-- Removed: only the operator enables and disables scopes. Kept so that products still calling them get told why.
+local removedEnable = "Orchestrator.Enable / Disable were removed: only the operator enables and disables "
+                          .. "sequences and tests. Use Requires() to skip a scope from a script."
+
+function Orchestrator.Enable()
+    error(GenericError(removedEnable))
 end
 
-function Orchestrator.Enable(sequence, test)
-    SetScopeEnabled(sequence, test, true)
-end
-
-function Orchestrator.Disable(sequence, test)
-    SetScopeEnabled(sequence, test, false)
+function Orchestrator.Disable()
+    error(GenericError(removedEnable))
 end

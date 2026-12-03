@@ -43,13 +43,13 @@ protected:
     }
 
     /**
-     * Generate, run `setup` (Lua, e.g. Orchestrator.Disable calls), then execute every section as UUT 1.
+     * Generate, run `setup` (Lua, e.g. Deselect calls), then execute every section as UUT 1.
      * @return the error that stopped the run (re-raised by RunSequence), empty if none
      */
     std::string run(const std::string& setup = "")
     {
         lua.script("Orchestrator.Generate()");
-        lua.script("Context.orchestrator.enable_list = {}");
+        lua.script("Context.orchestrator.selection = {}");
         if (!setup.empty()) { lua.script(setup); }
         return lua
           .script(R"(
@@ -123,7 +123,7 @@ TEST_F(ProgressEventsTest, TestDisabled)
         end)
     )");
     // T1 has no entry at all: enabled.
-    EXPECT_EQ(run("Orchestrator.Disable('Seq', 'T2')"), "");
+    EXPECT_EQ(run("Deselect('Seq', 'T2')"), "");
     EXPECT_EQ(events(),
               (Events {
                 "sequence_start Seq pass",
@@ -136,8 +136,8 @@ TEST_F(ProgressEventsTest, TestDisabled)
               }));
 }
 
-// Tests named after enable_list's own fields: disabling one leaves the sequence and the other test alone.
-TEST_F(ProgressEventsTest, TestNamedLikeEnableListField)
+// Tests named after the selection's own fields: disabling one leaves the sequence and the other test alone.
+TEST_F(ProgressEventsTest, TestNamedLikeSelectionField)
 {
     lua.script(R"(
         Sequence("Seq", function()
@@ -145,7 +145,7 @@ TEST_F(ProgressEventsTest, TestNamedLikeEnableListField)
             Test("tests", function() Requires(Test("enabled"):ToBeBefore()) end)
         end)
     )");
-    EXPECT_EQ(run("Orchestrator.Disable('Seq', 'enabled')"), "");
+    EXPECT_EQ(run("Deselect('Seq', 'enabled')"), "");
     EXPECT_EQ(events(),
               (Events {
                 "sequence_start Seq pass",
@@ -193,7 +193,7 @@ TEST_F(ProgressEventsTest, SequenceDisabled)
             Test("B1", function() end)
         end)
     )");
-    EXPECT_EQ(run("Orchestrator.Disable('B')"), "");
+    EXPECT_EQ(run("Deselect('B')"), "");
     EXPECT_EQ(events(),
               (Events {
                 "sequence_start A pass",
@@ -283,116 +283,8 @@ TEST_F(ProgressEventsSplitTest, SkippedReportedOnce)
 TEST_F(ProgressEventsSplitTest, DisabledReportedOnce)
 {
     lua.script("SplitBody = function() end");
-    EXPECT_EQ(run("Orchestrator.Disable('Split')"), "");
+    EXPECT_EQ(run("Deselect('Split')"), "");
     ASSERT_GE(splitSections(), 2);
     EXPECT_EQ(splitEvents(), (Events {"sequence_start Split pass", "sequence_end Split disabled"}));
 }
 
-// =============================================================================
-// Operator selection (pushed by the host): Lua can't enable what the operator disabled
-// =============================================================================
-
-class ProgressEventsSelectionTest : public ProgressEventsTest {
-protected:
-    void SetUp() override
-    {
-        ProgressEventsTest::SetUp();
-        lua.script(R"(
-            warnings = {}
-            Log.W = function(msg)
-                if string.find(msg, "disabled by the operator", 1, true) then table.insert(warnings, msg) end
-            end
-        )");
-    }
-
-    /// Warnings about an Enable the operator's selection overrides.
-    std::vector<std::string> warnings() { return lua["warnings"].get<std::vector<std::string>>(); }
-};
-
-TEST_F(ProgressEventsSelectionTest, OperatorDisabledTestStaysDisabled)
-{
-    lua.script(R"(
-        Sequence("Seq", function()
-            Test("T1", function() end)
-            Test("T2", function()
-                Requires(Test("T1"):ToBeBefore())
-                if Context.info.stage == Stage.execution then ranT2 = true end
-            end)
-        end)
-    )");
-    EXPECT_EQ(run(R"(
-        Context.orchestrator.selection = { Seq = { enabled = true, tests = { T2 = { enabled = false } } } }
-        Orchestrator.Enable("Seq", "T1")
-        Orchestrator.Enable("Seq", "T2")
-    )"),
-              "");
-    EXPECT_FALSE(lua["ranT2"].valid());
-    EXPECT_EQ(events(),
-              (Events {
-                "sequence_start Seq pass",
-                "test_start T1 pass",
-                "test_end T1 pass",
-                "test_start T2 pass",
-                "test_end T2 disabled",
-                "sequence_end Seq incomplete",
-              }));
-    // Only the call the operator's selection overrides warns.
-    const auto logged = warnings();
-    ASSERT_EQ(logged.size(), 1u);
-    EXPECT_NE(logged[0].find("T2"), std::string::npos) << logged[0];
-}
-
-TEST_F(ProgressEventsSelectionTest, OperatorDisabledSequenceStaysDisabled)
-{
-    lua.script(R"(
-        Sequence("A", function()
-            Test("A1", function() end)
-        end)
-        Sequence("B", function()
-            Requires(Sequence("A"):ToBeBefore())
-            Test("B1", function() end)
-        end)
-    )");
-    // Enabling one of its tests doesn't help either.
-    EXPECT_EQ(run(R"(
-        Context.orchestrator.selection = { B = { enabled = false, tests = {} } }
-        Orchestrator.Enable("B")
-        Orchestrator.Enable("B", "B1")
-    )"),
-              "");
-    EXPECT_EQ(events(),
-              (Events {
-                "sequence_start A pass",
-                "test_start A1 pass",
-                "test_end A1 pass",
-                "sequence_end A pass",
-                "sequence_start B pass",
-                "sequence_end B disabled",
-              }));
-    EXPECT_EQ(warnings().size(), 2u);
-}
-
-TEST_F(ProgressEventsSelectionTest, LuaStillDisablesMore)
-{
-    lua.script(R"(
-        Sequence("Seq", function()
-            Test("T1", function() end)
-            Test("T2", function() Requires(Test("T1"):ToBeBefore()) end)
-        end)
-    )");
-    EXPECT_EQ(run(R"(
-        Context.orchestrator.selection = { Seq = { enabled = true, tests = { T2 = { enabled = false } } } }
-        Orchestrator.Disable("Seq", "T1")
-    )"),
-              "");
-    EXPECT_EQ(events(),
-              (Events {
-                "sequence_start Seq pass",
-                "test_start T1 pass",
-                "test_end T1 disabled",
-                "test_start T2 pass",
-                "test_end T2 disabled",
-                "sequence_end Seq incomplete",
-              }));
-    EXPECT_TRUE(warnings().empty());
-}

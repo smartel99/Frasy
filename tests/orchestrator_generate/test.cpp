@@ -1,6 +1,9 @@
 #include "orchestrator_test_fixture.h"
 
 #include <gtest/gtest.h>
+#include <string>
+#include <utility>
+#include <vector>
 
 // =============================================================================
 // Helper: extract sequence names from the solution in order
@@ -79,7 +82,33 @@ protected:
             "for i, n in ipairs(__test_order) do if n == '" + name + "' then return i end end; return -1"
         ).get<int>();
     }
+
+    /// Recorded dependencies as "from -> to kind:name", sorted.
+    std::vector<std::string> dependencies()
+    {
+        return lua
+          .script(R"(
+            local function Name(scope) return scope.sequence .. (scope.test and ('/' .. scope.test) or '') end
+            local out = {}
+            for _, d in ipairs(Orchestrator.GetDependencies()) do
+                table.insert(out, Name(d.from) .. ' -> ' .. Name(d.to) .. ' ' .. d.kind .. ':' .. tostring(d.name))
+            end
+            table.sort(out)
+            return out
+          )")
+          .get<std::vector<std::string>>();
+    }
 };
+
+/// Sequence "A" whose test "Ref" exports "ref" and "gain".
+static const char* const s_source = R"(
+    Sequence("A", function()
+        Test("Ref", function()
+            Expect(5, "ref"):ToBeEqual(5):ExportAs("ref")
+            Expect(2, "gain"):ToBeEqual(2):ExportAs("gain")
+        end)
+    end)
+)";
 
 // =============================================================================
 // Simple case — sequences and tests with no requirements
@@ -382,4 +411,240 @@ TEST_F(GenerateTest, CustomRequirementGuardedByStage_Generates)
     generate();
     buildTestOrderList("Seq");
     EXPECT_NE(testPositionOf("T1"), -1);
+}
+
+// =============================================================================
+// Dependencies — Value() reads recorded at generation
+// =============================================================================
+
+using Edges = std::vector<std::string>;
+
+TEST_F(GenerateTest, Dependencies_NoReads_Empty)
+{
+    lua.script(s_source);
+    generate();
+    EXPECT_TRUE(dependencies().empty());
+}
+
+TEST_F(GenerateTest, Dependencies_TestReadsTest)
+{
+    lua.script(s_source);
+    lua.script(R"(
+        Sequence("B", function()
+            Test("Use", function() Sequence("A"):Test("Ref"):Value("ref") end)
+        end)
+    )");
+    generate();
+    EXPECT_EQ(dependencies(), Edges{"B/Use -> A/Ref value:ref"});
+}
+
+// A sequence body that raises aborts generation, so a real read there depends on the order sequences generate in.
+TEST_F(GenerateTest, Dependencies_FromSequenceScope)
+{
+    lua.script(s_source);
+    lua.script(R"(
+        local Scope = require('lua/core/framework/scope')
+        Sequence("B", function()
+            Orchestrator.AddDependency(Orchestrator.GetScope(), Scope:New('A', 'Ref'), 'value', 'ref')
+            Test("T", function() end)
+        end)
+    )");
+    generate();
+    EXPECT_EQ(dependencies(), Edges{"B -> A/Ref value:ref"});
+}
+
+TEST_F(GenerateTest, Dependencies_SameSequence)
+{
+    lua.script(R"(
+        Sequence("A", function()
+            Test("Ref", function() Expect(5, "ref"):ToBeEqual(5):ExportAs("ref") end)
+            Test("Use", function() Test("Ref"):Value("ref") end)
+        end)
+    )");
+    generate();
+    EXPECT_EQ(dependencies(), Edges{"A/Use -> A/Ref value:ref"});
+}
+
+TEST_F(GenerateTest, Dependencies_RepeatedRead_Once)
+{
+    lua.script(s_source);
+    lua.script(R"(
+        calls = 0
+        Sequence("B", function()
+            Test("Use", function()
+                Sequence("A"):Test("Ref"):Value("ref")
+                Sequence("A"):Test("Ref"):Value("ref")
+                calls = calls + 1
+                -- Generation retries a failed test: the read happens again.
+                if calls == 1 then error("retry") end
+            end)
+            -- Progress for the retry, whichever sequence generates first.
+            Test("Other", function() end)
+        end)
+    )");
+    generate();
+    EXPECT_GE(lua["calls"].get<int>(), 2);
+    EXPECT_EQ(dependencies(), Edges{"B/Use -> A/Ref value:ref"});
+}
+
+TEST_F(GenerateTest, Dependencies_EachNameRecorded)
+{
+    lua.script(s_source);
+    lua.script(R"(
+        Sequence("B", function()
+            Test("Use", function()
+                Sequence("A"):Test("Ref"):Value("ref")
+                Sequence("A"):Test("Ref"):Value("gain")
+            end)
+            Test("Other", function() Sequence("A"):Test("Ref"):Value("ref") end)
+        end)
+    )");
+    generate();
+    EXPECT_EQ(dependencies(),
+              (Edges{"B/Other -> A/Ref value:ref", "B/Use -> A/Ref value:gain", "B/Use -> A/Ref value:ref"}));
+}
+
+TEST_F(GenerateTest, Dependencies_FailedReadNotRecorded)
+{
+    lua.script(s_source);
+    lua.script(R"(
+        Sequence("B", function()
+            Test("Use", function() pcall(function() return Sequence("A"):Test("Ref"):Value("missing") end) end)
+        end)
+    )");
+    generate();
+    EXPECT_TRUE(dependencies().empty());
+}
+
+TEST_F(GenerateTest, Dependencies_OutsideScopeNotRecorded)
+{
+    lua.script(R"(
+        local Scope = require('lua/core/framework/scope')
+        Orchestrator.AddDependency(nil, Scope:New('A', 'Ref'), 'value', 'ref')
+    )");
+    EXPECT_TRUE(dependencies().empty());
+}
+
+TEST_F(GenerateTest, Dependencies_ResetByGenerate)
+{
+    lua.script(s_source);
+    lua.script(R"(
+        local Scope = require('lua/core/framework/scope')
+        Orchestrator.AddDependency(Scope:New('Old'), Scope:New('A', 'Ref'), 'value', 'ref')
+    )");
+    ASSERT_EQ(dependencies().size(), 1u);
+    generate();
+    EXPECT_TRUE(dependencies().empty());
+}
+
+// ExportAs() takes strings only; Orchestrator.SetValue() takes any key.
+TEST_F(GenerateTest, Dependencies_NumericNameKeptAsString)
+{
+    lua.script(R"(
+        Sequence("A", function()
+            Test("Ref", function() Orchestrator.SetValue(Orchestrator.GetScope(), 1, 5) end)
+        end)
+        Sequence("B", function()
+            Test("Use", function() Sequence("A"):Test("Ref"):Value(1) end)
+        end)
+    )");
+    generate();
+    EXPECT_EQ(dependencies(), Edges{"B/Use -> A/Ref value:1"});
+    EXPECT_TRUE(lua.script("return type(Orchestrator.GetDependencies()[1].name) == 'string'").get<bool>());
+}
+
+TEST_F(GenerateTest, Dependencies_OwnValueNotRecorded)
+{
+    lua.script(R"(
+        Sequence("A", function()
+            Test("Ref", function()
+                Expect(5, "ref"):ToBeEqual(5):ExportAs("ref")
+                Test("Ref"):Value("ref")
+            end)
+        end)
+    )");
+    generate();
+    EXPECT_TRUE(dependencies().empty());
+}
+
+// ScopeRequirement:Test() changes its scope: the edge keeps the one that was read.
+TEST_F(GenerateTest, Dependencies_TargetCopied)
+{
+    lua.script(s_source);
+    lua.script(R"(
+        Sequence("B", function()
+            Test("Use", function()
+                local requirement = Sequence("A"):Test("Ref")
+                requirement:Value("ref")
+                requirement:Test("Other")
+            end)
+        end)
+    )");
+    generate();
+    EXPECT_EQ(dependencies(), Edges{"B/Use -> A/Ref value:ref"});
+}
+
+// =============================================================================
+// Dependencies — ToBeEnabled() on the current scope, recorded as a "run" edge to itself, without ordering
+// =============================================================================
+
+TEST_F(GenerateTest, Dependencies_RunSelfEdges)
+{
+    lua.script(R"(
+        Sequence("A", function()
+            Requires(Sequence():ToBeEnabled())
+            Test("T", function() Requires(Test():ToBeEnabled()) end)
+            Test("Named", function() Requires(Test("Named"):ToBeEnabled()) end)
+        end)
+        Sequence("B", function()
+            Requires(Sequence("B"):ToBeEnabled())
+            Test("T", function() end)
+        end)
+    )");
+    generate();
+    EXPECT_EQ(dependencies(), (Edges{"A -> A run:nil", "A/Named -> A/Named run:nil", "A/T -> A/T run:nil",
+                                     "B -> B run:nil"}));
+    EXPECT_EQ(lua.script("return #Context.orchestrator.order_requirements").get<int>(), 0);
+}
+
+TEST_F(GenerateTest, Dependencies_RunAndValueKeptApart)
+{
+    lua.script(s_source);
+    lua.script(R"(
+        Sequence("B", function()
+            Test("Use", function()
+                Requires(Test():ToBeEnabled())
+                Requires(Test():ToBeEnabled())
+                Sequence("A"):Test("Ref"):Value("ref")
+            end)
+        end)
+    )");
+    generate();
+    EXPECT_EQ(dependencies(), (Edges{"B/Use -> A/Ref value:ref", "B/Use -> B/Use run:nil"}));
+}
+
+TEST_F(GenerateTest, ToBeEnabled_OtherScopeFailsGeneration)
+{
+    const std::pair<const char*, const char*> cases[] = {
+      {R"(Test("Use", function() Requires(Sequence("A"):Test("Ref"):ToBeEnabled()) end))",
+       R"(but test "Use" of sequence "B" asks it of test "Ref" of sequence "A".)"},
+      {R"(Test("Use", function() Requires(Sequence():ToBeEnabled()) end))",
+       R"(but test "Use" of sequence "B" asks it of sequence "B".)"},
+      {R"(Requires(Sequence("A"):ToBeEnabled()) Test("Use", function() end))",
+       R"(but sequence "B" asks it of sequence "A".)"},
+    };
+    for (const auto& [body, expected] : cases) {
+        SCOPED_TRACE(body);
+        resetOrchestrator();
+        lua.script(s_source);
+        lua.script(std::string("Sequence('B', function() ") + body + " end)");
+        auto result = lua.safe_script("Orchestrator.Generate()", sol::script_pass_on_error);
+        ASSERT_FALSE(result.valid());
+        const std::string what = lua.script(R"(
+            local ok, err = pcall(Orchestrator.Generate)
+            return type(err) == 'table' and tostring(err.what) or tostring(err)
+        )").get<std::string>();
+        EXPECT_NE(what.find("ToBeEnabled() only applies to the current scope, "), std::string::npos) << what;
+        EXPECT_NE(what.find(expected), std::string::npos) << what;
+    }
 }

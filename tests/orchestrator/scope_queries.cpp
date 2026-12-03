@@ -1,6 +1,7 @@
 #include "orchestrator_test_fixture.h"
 
 #include <gtest/gtest.h>
+#include <string>
 
 // =============================================================================
 // IsInSequence / IsInTest
@@ -83,4 +84,33 @@ TEST_F(OrchestratorTestFixture, HasScope_SequenceAndTest)
         "return Orchestrator.HasScope(require('lua/core/framework/scope'):New('Seq', 'T1'))").get<bool>());
     EXPECT_FALSE(lua.script(
         "return Orchestrator.HasScope(require('lua/core/framework/scope'):New('Seq', 'T2'))").get<bool>());
+}
+
+TEST_F(OrchestratorTestFixture, GetResult_ValueOfSequenceAndTest)
+{
+    createTest("Seq", "T1");
+    lua.script(R"(
+        local Scope = require('lua/core/framework/scope')
+        local ScopeResult = require('lua/core/framework/scope_result')
+        Context.orchestrator.sequences['Seq'].result:Set(ScopeResult.Value.Incomplete)
+        Context.orchestrator.sequences['Seq'].tests['T1'].result:Set(ScopeResult.Value.Disabled, 'Disabled')
+        seqResult = Orchestrator.GetResult(Scope:New('Seq'))
+        testResult = Orchestrator.GetResult(Scope:New('Seq', 'T1'))
+    )");
+    // A plain value: callers can't change the scope's result through it.
+    EXPECT_EQ(lua["seqResult"].get<std::string>(), "incomplete");
+    EXPECT_EQ(lua["testResult"].get<std::string>(), "disabled");
+}
+
+TEST_F(OrchestratorTestFixture, GetResult_UnknownScopeRaisesNotFound)
+{
+    createTest("Seq", "T1");
+    for (const char* scope : {"'Nope'", "'Seq', 'Nope'"}) {
+        SCOPED_TRACE(scope);
+        EXPECT_TRUE(lua
+                      .script(std::string("local ok, err = pcall(Orchestrator.GetResult, "
+                                          "require('lua/core/framework/scope'):New(") +
+                              scope + "))\nreturn not ok and err.code == NotFound().code")
+                      .get<bool>());
+    }
 }

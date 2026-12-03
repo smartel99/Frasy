@@ -20,7 +20,13 @@
 #include "Brigerad/Core/Log.h"
 #include "json.hpp"
 
+#include <algorithm>
+#include <format>
 #include <fstream>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <tuple>
 
 namespace Frasy::Models {
 
@@ -29,6 +35,7 @@ void Solution::Clear()
     sections.clear();
     sequences.clear();
     sequenceOrder.clear();
+    dependencies.clear();
 }
 
 Solution Solution::FromGeneration(std::istream& generation)
@@ -69,12 +76,64 @@ Solution Solution::FromGeneration(std::istream& generation)
     return solution;
 }
 
-void Solution::ReplaceWith(Solution&& fresh, std::size_t uutCount)
+void Solution::LoadDependencies(std::istream& generation)
+{
+    const auto gDependencies = nlohmann::json::parse(generation);
+    if (gDependencies.is_null()) {
+        dependencies.clear();
+        return;
+    }
+    if (!gDependencies.is_array()) { throw std::runtime_error("Dependencies are not a list"); }
+
+    const auto hasScope = [this](const std::string& sequence, const std::string& test) {
+        const auto it = sequences.find(sequence);
+        return it != sequences.end() && (test.empty() || it->second.tests.contains(test));
+    };
+    const auto scopeOf = [&hasScope](const nlohmann::json& gScope) {
+        std::pair<std::string, std::string> scope {gScope.at("sequence").get<std::string>(),
+                                                   gScope.value("test", std::string {})};
+        if (!hasScope(scope.first, scope.second)) {
+            throw std::runtime_error(std::format("Dependency on unknown scope {}/{}", scope.first, scope.second));
+        }
+        return scope;
+    };
+
+    std::vector<Dependency> fresh;
+    fresh.reserve(gDependencies.size());
+    for (const auto& gD : gDependencies) {
+        const auto kind = gD.at("kind").get<std::string>();
+        if (kind != "value" && kind != "run") {
+            throw std::runtime_error(std::format("Unknown dependency kind '{}'", kind));
+        }
+        auto& d                              = fresh.emplace_back();
+        std::tie(d.fromSequence, d.fromTest) = scopeOf(gD.at("from"));
+        std::tie(d.toSequence, d.toTest)     = scopeOf(gD.at("to"));
+        if (kind == "value") {
+            d.kind = Dependency::Kind::value;
+            d.name = gD.at("name").get<std::string>();
+        }
+        else {
+            const auto edge = std::format("{}/{} -> {}/{}", d.fromSequence, d.fromTest, d.toSequence, d.toTest);
+            if (gD.contains("name")) {
+                throw std::runtime_error(std::format("Run dependency {} must not have a name", edge));
+            }
+            if (d.fromSequence != d.toSequence || d.fromTest != d.toTest) {
+                throw std::runtime_error(std::format("Run dependency {} must target its own scope", edge));
+            }
+            d.kind = Dependency::Kind::run;
+        }
+    }
+    dependencies = std::move(fresh);
+}
+
+std::vector<std::string> Solution::ReplaceWith(Solution&& fresh, std::size_t uutCount)
 {
     // Everything that can throw runs on `fresh`, so `*this` is untouched on failure.
     fresh.CopyEnableStates(*this);
+    auto enabled = fresh.EnableRequired();
     fresh.ResetStates(uutCount);
     *this = std::move(fresh);
+    return enabled;
 }
 
 Sequence& Solution::AddSequence(const std::string& sequence)
@@ -103,12 +162,50 @@ void Solution::CopyEnableStates(const Solution& other)
     }
 }
 
+namespace {
+using ScopeKey = std::pair<std::string, std::string>;    //!< Test empty for a sequence.
+
+using DisabledMap = std::map<ScopeKey, std::optional<Dependency>>;
+
+bool IsOff(const DisabledMap& off, const std::string& sequence, const std::string& test)
+{ return off.contains({sequence, test}) || (!test.empty() && off.contains({sequence, ""})); }
+
+/// Disabled scopes with their cause: nullopt for the operator's flags, else the value dependency that disabled it.
+DisabledMap DisabledWithCause(const Solution& solution)
+{
+    DisabledMap off;
+    for (const auto& [sName, sequence] : solution.sequences) {
+        if (!sequence.enabled) { off.emplace(ScopeKey {sName, ""}, std::nullopt); }
+        for (const auto& [tName, test] : sequence.tests) {
+            if (!test.enabled) { off.emplace(ScopeKey {sName, tName}, std::nullopt); }
+        }
+    }
+    const auto isOff = [&off](const std::string& sequence, const std::string& test) {
+        return IsOff(off, sequence, test);
+    };
+    // Until nothing changes: a reader can be read in turn, cycles included.
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const auto& d : solution.dependencies) {
+            if (d.kind != Dependency::Kind::value) { continue; }
+            if (isOff(d.toSequence, d.toTest) && !isOff(d.fromSequence, d.fromTest)) {
+                off.emplace(ScopeKey {d.fromSequence, d.fromTest}, d);
+                changed = true;
+            }
+        }
+    }
+    return off;
+}
+}    // namespace
+
 void Solution::ResetStates(std::size_t uutCount)
 {
+    const auto off = DisabledWithCause(*this);
     for (auto& [sName, sequence] : sequences) {
-        sequence.state.assign(uutCount + 1, sequence.enabled ? idle : disabled);
+        const bool sOff = off.contains({sName, ""});
+        sequence.state.assign(uutCount + 1, sOff ? disabled : idle);
         for (auto& [tName, test] : sequence.tests) {
-            test.state.assign(uutCount + 1, sequence.enabled && test.enabled ? idle : disabled);
+            test.state.assign(uutCount + 1, sOff || off.contains({sName, tName}) ? disabled : idle);
         }
     }
 }
@@ -208,15 +305,103 @@ void Solution::SetTestEnable(const std::string& sequence, const std::string& tes
 
 std::vector<DisabledScope> Solution::DisabledScopes() const
 {
+    const auto                 off = DisabledWithCause(*this);
     std::vector<DisabledScope> result;
     for (const auto& sName : sequenceOrder) {
-        const auto&   sequence = sequences.at(sName);
-        DisabledScope scope {.sequence = sName, .enabled = sequence.enabled};
-        for (const auto& tName : sequence.testOrder) {
-            if (!sequence.tests.at(tName).enabled) { scope.disabledTests.push_back(tName); }
+        DisabledScope scope {.sequence = sName, .enabled = !off.contains({sName, ""})};
+        for (const auto& tName : sequences.at(sName).testOrder) {
+            if (off.contains({sName, tName})) { scope.disabledTests.push_back(tName); }
         }
         if (!scope.enabled || !scope.disabledTests.empty()) { result.push_back(std::move(scope)); }
     }
     return result;
+}
+
+std::optional<Dependency> Solution::DisabledBy(const std::string& sequence, const std::string& test) const
+{
+    const auto off = DisabledWithCause(*this);
+    if (!test.empty()) {
+        if (const auto it = off.find({sequence, test}); it != off.end()) { return it->second; }
+    }
+    if (const auto it = off.find({sequence, ""}); it != off.end()) { return it->second; }
+    return std::nullopt;
+}
+
+namespace {
+/// Mandatory scopes (run dependencies) that won't run with these flags; a mandatory sequence needs all its tests.
+std::vector<Dependency> BrokenRuns(const Solution& solution)
+{
+    const auto              off = DisabledWithCause(solution);
+    std::vector<Dependency> broken;
+    for (const auto& d : solution.dependencies) {
+        if (d.kind != Dependency::Kind::run) { continue; }
+        bool targetOff = IsOff(off, d.toSequence, d.toTest);
+        if (!targetOff && d.toTest.empty()) {
+            targetOff = std::ranges::any_of(solution.sequences.at(d.toSequence).testOrder,
+                                            [&](const auto& test) { return IsOff(off, d.toSequence, test); });
+        }
+        if (targetOff) { broken.push_back(d); }
+    }
+    return broken;
+}
+
+}    // namespace
+
+std::optional<Dependency> Solution::RequiredBy(const std::string& sequence, const std::string& test) const
+{
+    Solution after = *this;
+    if (test.empty()) { after.SetSequenceEnable(sequence, false); }
+    else {
+        after.SetTestEnable(sequence, test, false);
+    }
+    // The first mandatory scope this would stop.
+    const auto before = BrokenRuns(*this);
+    for (const auto& d : BrokenRuns(after)) {
+        if (std::ranges::find(before, d) == before.end()) { return d; }
+    }
+    return std::nullopt;
+}
+
+std::vector<std::string> Solution::EnableRequired()
+{
+    std::vector<std::string> enabled;
+    // Enable what keeps a scope from running: its sequence's flag, its own, or the value source that disabled it.
+    const auto enableOne = [&](std::string sequence, std::string test) {
+        for (bool progress = true; progress;) {
+            progress  = false;
+            auto& sq = sequences.at(sequence);
+            if (!sq.enabled) {
+                sq.enabled = true;
+                enabled.push_back(sequence);
+                progress = true;
+            }
+            else if (!test.empty() && !sq.tests.at(test).enabled) {
+                sq.tests.at(test).enabled = true;
+                enabled.push_back(sequence + "/" + test);
+                progress = true;
+            }
+            else if (const auto cause = DisabledBy(sequence, test)) {
+                sequence = cause->toSequence;
+                test     = cause->toTest;
+                progress = true;
+            }
+        }
+    };
+    for (auto broken = BrokenRuns(*this); !broken.empty();) {
+        const auto& d    = broken.front();
+        const auto  size = enabled.size();
+        if (d.toTest.empty()) {
+            enableOne(d.toSequence, "");
+            for (const auto& test : sequences.at(d.toSequence).testOrder) {
+                enableOne(d.toSequence, test);
+            }
+        }
+        else {
+            enableOne(d.toSequence, d.toTest);
+        }
+        if (enabled.size() == size) { break; }    // Nothing left to enable.
+        broken = BrokenRuns(*this);
+    }
+    return enabled;
 }
 }    // namespace Frasy::Models

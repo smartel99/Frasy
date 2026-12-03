@@ -165,8 +165,16 @@ actually runs based on the results of previously-executed scopes.
 
 ### `:ToPass()`
 
-The scope runs only if the referenced scope's result is `pass`. A `skipped`, `disabled` or
-`incomplete` scope doesn't count as passed.
+The scope runs only if the referenced scope passed. A `disabled` scope counts as passed, and so
+does a sequence that is `incomplete` because some of its tests are disabled: disabling a scope
+doesn't skip its dependents. A `fail` or `skipped` scope doesn't count as passed.
+
+!!! note "Reading a value of a disabled scope"
+    A disabled scope produces no values, so a scope that reads one with `:Value()` is disabled
+    with it (see [Enabling/Disabling at Runtime](../architecture/test-lifecycle.md#enablingdisabling-at-runtime)).
+    Only reads made at generation are seen: a read generation didn't see raises an
+    "Undetected dependency" error. At validation it stops the whole run before any UUT executes; at
+    execution it stops the run of that UUT.
 
 ```lua
 Sequence("Functional", function()
@@ -185,21 +193,21 @@ This is the most common runtime requirement. It also implicitly creates an order
 
 ### `:ToFail()`
 
-The scope runs only if the referenced scope did **not pass**: its result is `fail`, `skipped`,
-`disabled` or `incomplete`.
+The scope runs only if the referenced scope **failed or was skipped**.
+It's meant for extra diagnostics on a failure, so a `disabled` or `incomplete` scope, which counts
+as passed, doesn't meet it.
 
 ```lua
 Sequence("Error Recovery", function()
     Requires(Sequence("Main Test"):ToFail())
-    -- Only runs if "Main Test" failed
+    -- Only runs if "Main Test" failed or was skipped
 end)
 ```
 
 ### `:ToBeComplete()`
 
-The scope runs only if the referenced scope was **not skipped** (it ran to completion,
-regardless of pass/fail). A `disabled` scope counts as skipped. An `incomplete` sequence counts as
-complete: only `skipped` and `disabled` scopes fail this requirement.
+The scope runs unless the referenced scope was **skipped**: `pass`, `fail`, `disabled` and
+`incomplete` all meet it.
 
 ```lua
 Test("Cleanup", function()
@@ -208,10 +216,40 @@ Test("Cleanup", function()
 end)
 ```
 
+### `:ToBeEnabled()`
+
+Makes the current scope **mandatory**: the operator can't disable it in the Test Viewer. It only
+applies to the scope it's called from, and adds no ordering.
+
+```lua
+Sequence("Power", function()
+    Test("Supply", function()
+        Requires(Test():ToBeEnabled())       -- this test is mandatory
+    end)
+end)
+
+Sequence("Safety", function()
+    Requires(Sequence():ToBeEnabled())       -- the sequence and every test in it are mandatory
+    Test("Interlock", function() end)
+end)
+```
+
+While a scope is mandatory, the operator can't disable anything whose disabling, through the
+value cascade (`:Value()` reads, see `:ToPass()`), would disable a mandatory scope, its sequence, or
+a test of a mandatory sequence. That includes the values a mandatory test reads, and the values
+its sequence body reads. If a regeneration makes a scope the operator had disabled mandatory, it is
+enabled again, with what it needs, and a warning in the log; a sequence enabled again runs its
+enabled tests again too.
+
+Asking it of another scope, such as `Requires(Sequence("Other"):ToBeEnabled())`, fails generation.
+At validation and execution it is always met: a mandatory scope is never disabled.
+
 ### `:HasPassed()` / `:HasFailed()`
 
 Direct boolean queries (not wrapped in `Requires()`). Useful for branching logic within a test
-body:
+body. They return the real result: a `disabled` or `incomplete` scope hasn't passed.
+`:HasFailed()` is `not :HasPassed()`, so it is `true` for a `skipped`, `disabled` or `incomplete`
+scope too; use `:ToFail()` to run only after a real failure.
 
 ```lua
 Test("Conditional Check", function()
@@ -321,6 +359,7 @@ end)
 Sequence("Verification", function()
     Requires(Sequence("Calibration"):ToPass())
 
+    -- If "Measure Reference" is disabled, so is this test (see :ToPass()).
     Test("Compare to Reference", function()
         local ref = Sequence("Calibration"):Test("Measure Reference"):Value("ref_value")
         local measured = readVoltage()
@@ -354,11 +393,12 @@ end)
 | `:ToBeAfter()` | Order | Referenced runs after current |
 | `:ToBeRightBefore()` | Order | Adjacent before |
 | `:ToBeRightAfter()` | Order | Adjacent after |
-| `:ToPass()` | Runtime + Order | Run only if referenced passed |
-| `:ToFail()` | Runtime + Order | Run only if referenced failed |
-| `:ToBeComplete()` | Runtime + Order | Run only if referenced was not skipped |
+| `:ToPass()` | Runtime + Order | Run only if referenced passed (or is disabled, or incomplete) |
+| `:ToFail()` | Runtime + Order | Run only if referenced failed or was skipped |
+| `:ToBeComplete()` | Runtime + Order | Run only if referenced was not skipped (disabled is fine) |
+| `:ToBeEnabled()` | Selection | The current scope is mandatory: the operator can't disable it |
 | `:HasPassed()` | Query | Returns `true` if referenced passed |
-| `:HasFailed()` | Query | Returns `true` if referenced failed |
+| `:HasFailed()` | Query | Returns `true` if referenced has not passed |
 
 ---
 

@@ -1,87 +1,53 @@
+#include "execution_fixture.h"
 #include "orchestrator_test_fixture.h"
 
 #include <gtest/gtest.h>
+#include <string>
 
 // =============================================================================
-// Enable / Disable
+// Enable / Disable: removed, only the operator's selection disables scopes
 // =============================================================================
 
-TEST_F(OrchestratorTestFixture, Enable_Sequence)
+namespace {
+/// What @p call raised: the `what` of a Frasy error, or the error itself.
+std::string raised(sol::state& lua, const std::string& call)
 {
-    createSequence("Seq");
-    lua.script("Orchestrator.Enable('Seq')");
-    auto enabled = lua.script("return Context.orchestrator.enable_list['Seq'].enabled").get<bool>();
-    EXPECT_TRUE(enabled);
+    return lua
+      .script("local ok, err = pcall(function() " + call +
+              " end)\n"
+              "if ok then return '<nothing raised>' end\n"
+              "return type(err) == 'table' and tostring(err.what) or tostring(err)")
+      .get<std::string>();
 }
+}    // namespace
 
-TEST_F(OrchestratorTestFixture, Disable_Sequence)
-{
-    createSequence("Seq");
-    lua.script("Orchestrator.Disable('Seq')");
-    auto enabled = lua.script("return Context.orchestrator.enable_list['Seq'].enabled").get<bool>();
-    EXPECT_FALSE(enabled);
-}
-
-TEST_F(OrchestratorTestFixture, Enable_Test)
+TEST_F(OrchestratorTestFixture, EnableDisable_RaiseRemoved)
 {
     createTest("Seq", "T1");
-    lua.script("Orchestrator.Enable('Seq', 'T1')");
-    auto enabled = lua.script("return Context.orchestrator.enable_list['Seq'].tests['T1'].enabled").get<bool>();
-    EXPECT_TRUE(enabled);
+    for (const char* call : {"Orchestrator.Enable('Seq')",
+                             "Orchestrator.Disable('Seq')",
+                             "Orchestrator.Enable('Seq', 'T1')",
+                             "Orchestrator.Disable('Seq', 'T1')",
+                             "Orchestrator.Disable('NoSuch')",
+                             "Orchestrator.Disable()"}) {
+        SCOPED_TRACE(call);
+        EXPECT_NE(raised(lua, call).find("Orchestrator.Enable / Disable were removed"), std::string::npos);
+    }
+    // Nothing was disabled.
+    EXPECT_TRUE(lua.script("return next(Context.orchestrator.selection) == nil").get<bool>());
 }
 
-TEST_F(OrchestratorTestFixture, Disable_Test)
+TEST_F(ExecutionTest, EnableDisable_FailTheRunWithTheReason)
 {
-    createTest("Seq", "T1");
-    lua.script("Orchestrator.Disable('Seq', 'T1')");
-    auto enabled = lua.script("return Context.orchestrator.enable_list['Seq'].tests['T1'].enabled").get<bool>();
-    EXPECT_FALSE(enabled);
-    // Disabling a test leaves its sequence enabled.
-    EXPECT_TRUE(lua.script("return Context.orchestrator.enable_list['Seq'].enabled").get<bool>());
-}
-
-TEST_F(OrchestratorTestFixture, Enable_SequenceAfterDisable)
-{
-    createSequence("Seq");
-    lua.script("Orchestrator.Disable('Seq')");
-    lua.script("Orchestrator.Enable('Seq')");
-    EXPECT_TRUE(lua.script("return Context.orchestrator.enable_list['Seq'].enabled").get<bool>());
-}
-
-TEST_F(OrchestratorTestFixture, Disable_SequenceKeepsTestFlags)
-{
-    createTest("Seq", "T1");
-    lua.script("Orchestrator.Disable('Seq', 'T1')");
-    lua.script("Orchestrator.Disable('Seq')");
-    lua.script("Orchestrator.Enable('Seq')");
-    EXPECT_FALSE(lua.script("return Context.orchestrator.enable_list['Seq'].tests['T1'].enabled").get<bool>());
-}
-
-TEST_F(OrchestratorTestFixture, Enable_TestAfterDisable)
-{
-    createTest("Seq", "T1");
-    lua.script("Orchestrator.Disable('Seq', 'T1')");
-    lua.script("Orchestrator.Enable('Seq', 'T1')");
-    EXPECT_TRUE(lua.script("return Context.orchestrator.enable_list['Seq'].tests['T1'].enabled").get<bool>());
-}
-
-TEST_F(OrchestratorTestFixture, Enable_UnknownScopeThrows)
-{
-    sol::protected_function_result result = lua.safe_script("Orchestrator.Enable('NoSuch')", sol::script_pass_on_error);
-    EXPECT_FALSE(result.valid());
-}
-
-TEST_F(OrchestratorTestFixture, Disable_UnknownScopeThrows)
-{
-    sol::protected_function_result result =
-      lua.safe_script("Orchestrator.Disable('NoSuch')", sol::script_pass_on_error);
-    EXPECT_FALSE(result.valid());
-}
-
-TEST_F(OrchestratorTestFixture, Disable_UnknownTestThrows)
-{
-    createSequence("Seq");
-    sol::protected_function_result result =
-      lua.safe_script("Orchestrator.Disable('Seq', 'NoSuchTest')", sol::script_pass_on_error);
-    EXPECT_FALSE(result.valid());
+    lua.script(R"(Define({ { name = 'S', tests = {
+        { name = 'T1', func = function() Orchestrator.Disable('S', 'T2') end },
+        { name = 'T2' },
+    } } }))");
+    EXPECT_FALSE(runSection());
+    EXPECT_EQ(result("S", "T1"), "fail");
+    // The operator sees why, not a call to a missing function.
+    EXPECT_NE(reason("S", "T1").find("Orchestrator.Enable / Disable were removed"), std::string::npos);
+    EXPECT_EQ(teamFailCount, 1);
+    EXPECT_FALSE(ran("S", "T2"));
+    EXPECT_NE(result("S", "T2"), "disabled");
 }

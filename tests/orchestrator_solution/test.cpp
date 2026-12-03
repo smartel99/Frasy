@@ -125,13 +125,16 @@ Sequence("Split", function()
 end)
 )";
 
-// Runs: R1's sequence enables it from Lua, which can't override the operator's selection.
-constexpr auto s_productReenable = R"(
+// Runs: R1 still calls the removed Orchestrator.Disable when executing. R2 leaves a marker when it runs.
+constexpr auto s_productRemoved = R"(
 Sequence("Re", function()
     Test("R1", function()
-        if Context.info.stage == Stage.execution then mark("ran_r1") end
+        if Context.info.stage == Stage.execution then Orchestrator.Disable("Re", "R2") end
     end)
-    if Context.info.stage == Stage.execution then Orchestrator.Enable("Re", "R1") end
+    Test("R2", function()
+        Requires(Test("R1"):ToBeBefore())
+        if Context.info.stage == Stage.execution then mark("ran_r2") end
+    end)
 end)
 )";
 
@@ -157,14 +160,10 @@ Sequence("Mix", function()
 end)
 )";
 
-// Runs: skipped and disabled scopes, disabled in Lua with Orchestrator.Disable(): "Setup" (first) disables "Off",
-// "Partial" disables its own P2.
+// Runs: skipped and disabled scopes. The test disables "Off" and "Partial"'s P2 from C++.
 constexpr auto s_productSkips = R"(
 Sequence("Setup", function()
     Requires(Sequence():ToBeFirst())
-    if Context.info.stage == Stage.execution then
-        Orchestrator.Disable("Off")
-    end
     Test("S1", function() end)
 end)
 Sequence("Gate", function()
@@ -184,8 +183,6 @@ end)
 Sequence("Partial", function()
     Test("P1", function() end)
     Test("P2", function() end)
-    -- Test-level: only once the sequence's tests are registered, i.e. from its own body after Test().
-    if Context.info.stage == Stage.execution then Orchestrator.Disable("Partial", "P2") end
 end)
 )";
 
@@ -198,6 +195,62 @@ end)
 )";
 
 // Folder names: also the run titles, so they must not match a marker name.
+// Values: "Check" reads a value "Cal" exports.
+constexpr auto s_productValues = R"(
+Sequence("Cal", function()
+    Test("Ref", function() Expect(5, "ref"):ToBeEqual(5):ExportAs("ref") end)
+end)
+Sequence("Check", function()
+    Test("Use", function() Expect(Sequence("Cal"):Test("Ref"):Value("ref"), "same"):ToBeEqual(5) end)
+end)
+)";
+
+// Cascade: "Check" requires "Cal" to pass and reads its "Ref" value.
+constexpr auto s_productCascade = R"(
+Sequence("Cal", function()
+    Test("Ref", function() Expect(5, "ref"):ToBeEqual(5):ExportAs("ref") end)
+    Test("Gain", function() end)
+end)
+Sequence("Check", function()
+    Requires(Sequence("Cal"):ToPass())
+    Test("Use", function() Expect(Sequence("Cal"):Test("Ref"):Value("ref"), "same"):ToBeEqual(5) end)
+    Test("Other", function() end)
+end)
+Sequence("After", function()
+    Test("Last", function() end)
+end)
+)";
+
+// Undetected: "Late" reads "Src"'s value only after generation, which therefore records no dependency.
+constexpr auto s_productUndetected = R"(
+Sequence("Src", function()
+    Test("Ref", function() Expect(5, "ref"):ToBeEqual(5):ExportAs("ref") end)
+end)
+Sequence("Use", function()
+    Test("Late", function()
+        if Context.info.stage ~= Stage.generation then Sequence("Src"):Test("Ref"):Value("ref") end
+    end)
+end)
+)";
+
+// Mandatory: Base/Core, and Check/Use, which reads Base/Src's value; Base/Ref too with the "strict" marker.
+constexpr auto s_productRequired = R"(
+Sequence("Base", function()
+    Test("Core", function() Requires(Test():ToBeEnabled()) end)
+    Test("Ref", function() if exists("strict") then Requires(Test():ToBeEnabled()) end end)
+    Test("Src", function() Expect(5, "src"):ToBeEqual(5):ExportAs("src") end)
+    Test("Extra", function() end)
+end)
+Sequence("Check", function()
+    Requires(Sequence("Base"):ToPass())
+    Test("Use", function()
+        Requires(Test():ToBeEnabled())
+        Expect(Sequence("Base"):Test("Src"):Value("src"), "same"):ToBeEqual(5)
+    end)
+    Test("Other", function() end)
+end)
+)";
+
 const std::vector<std::pair<std::string, const char*>> s_products = {
   {"a", s_productA},
   {"b", s_productB},
@@ -209,7 +262,11 @@ const std::vector<std::pair<std::string, const char*>> s_products = {
   {"skips", s_productSkips},
   {"flags", s_productFlags},
   {"split_abort", s_productSplitAbort},
-  {"reenable", s_productReenable},
+  {"removed", s_productRemoved},
+  {"values", s_productValues},
+  {"cascade", s_productCascade},
+  {"undetected", s_productUndetected},
+  {"required", s_productRequired},
 };
 }    // namespace
 
@@ -326,12 +383,12 @@ if exists("broken") then error("Broken on purpose") end
         return true;
     }
 
-    /// Run the loaded product on every UUT, without verification. Doesn't wait.
-    void run() { m_orchestrator.runSolution("operator", m_serials, false, true); }
+    /// Run the loaded product on every UUT, without verification by default. Doesn't wait.
+    void run(bool verify = false) { m_orchestrator.runSolution("operator", m_serials, false, !verify); }
 
-    [[nodiscard]] bool runAndWait()
+    [[nodiscard]] bool runAndWait(bool verify = false)
     {
-        run();
+        run(verify);
         return waitRun();
     }
 
@@ -409,6 +466,20 @@ TEST_F(OrchestratorSolutionTest, GenerateFillsOrderedSolution)
             EXPECT_EQ(test.state.size(), s_uutCount + 1) << tName;
         }
     }
+}
+
+TEST_F(OrchestratorSolutionTest, GenerateLoadsDependencies)
+{
+    using Frasy::Models::Dependency;
+    ASSERT_TRUE(load("values"));
+    generateAndWait();
+    EXPECT_EQ(m_orchestrator.getSolution().dependencies,
+              (std::vector<Dependency> {{"Check", "Use", "Cal", "Ref", Dependency::Kind::value, "ref"}}));
+
+    // Another product without reads: none left over.
+    ASSERT_TRUE(load("a"));
+    generateAndWait();
+    EXPECT_TRUE(m_orchestrator.getSolution().dependencies.empty());
 }
 
 TEST_F(OrchestratorSolutionTest, GenerationIsNotARun)
@@ -884,6 +955,9 @@ TEST_F(OrchestratorSolutionTest, RunReportsSkipsAndDisables)
 {
     recordEvents();
     ASSERT_TRUE(load("skips"));
+    generateAndWait();
+    ASSERT_TRUE(m_orchestrator.setSequenceEnable("Off", false));
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Partial", "P2", false));
     ASSERT_TRUE(runAndWait());
     m_orchestrator.setProgressCallback({});
 
@@ -902,7 +976,7 @@ TEST_F(OrchestratorSolutionTest, RunReportsSkipsAndDisables)
         EXPECT_EQ(stateOf(solution, uut, "Inner", "T2"), skipped);
         EXPECT_EQ(stateOf(solution, uut, "Inner"), failed);
         EXPECT_EQ(sequenceEnd(uut, "Inner"), Result::Fail);
-        // Disabled in Lua.
+        // Disabled by the operator.
         EXPECT_EQ(stateOf(solution, uut, "Off"), disabled);
         EXPECT_EQ(stateOf(solution, uut, "Off", "O1"), disabled);
         EXPECT_EQ(sequenceEnd(uut, "Off"), Result::Disabled);
@@ -963,29 +1037,118 @@ TEST_F(OrchestratorSolutionTest, RunHonoursEnableFlags)
     EXPECT_TRUE(std::filesystem::exists(m_root / "ran_m2"));
 }
 
-// The operator wins: a test disabled from C++ stays disabled when Lua enables it.
-TEST_F(OrchestratorSolutionTest, RunKeepsOperatorDisableOverLuaEnable)
+// Only the operator disables: a product still calling Orchestrator.Disable fails loudly instead of running on.
+TEST_F(OrchestratorSolutionTest, RunFailsOnRemovedDisable)
 {
     recordEvents();
-    ASSERT_TRUE(load("reenable"));
-    generateAndWait();
-    ASSERT_TRUE(m_orchestrator.setTestEnable("Re", "R1", false));
+    ASSERT_TRUE(load("removed"));
     ASSERT_TRUE(runAndWait());
 
     const Solution solution = m_orchestrator.getSolution();
-    EXPECT_FALSE(std::filesystem::exists(m_root / "ran_r1"));
+    EXPECT_FALSE(std::filesystem::exists(m_root / "ran_r2"));
     for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
         SCOPED_TRACE(std::format("UUT {}", uut));
-        EXPECT_EQ(stateOf(solution, uut, "Re", "R1"), ExecutionState::disabled);
-        EXPECT_EQ(stateOf(solution, uut, "Re"), ExecutionState::incomplete);
-        EXPECT_EQ(sequenceEnd(uut, "Re"), Result::Incomplete);
+        EXPECT_EQ(stateOf(solution, uut, "Re", "R1"), ExecutionState::failed);
+        EXPECT_EQ(stateOf(solution, uut, "Re", "R2"), ExecutionState::idle);
+        EXPECT_EQ(sequenceEnd(uut, "Re"), Result::Fail);
+    }
+}
+
+// A deselected value source disables its reader, which a ToPass on the source alone would let run.
+TEST_F(OrchestratorSolutionTest, DisabledValueSourceDisablesReader)
+{
+    using Frasy::Models::Dependency;
+    for (const bool verify : {false, true}) {
+        SCOPED_TRACE(verify ? "with verification" : "without verification");
+        recordEvents();
+        ASSERT_TRUE(load("cascade"));
+        generateAndWait();
+        ASSERT_TRUE(m_orchestrator.setTestEnable("Cal", "Ref", false));
+        ASSERT_TRUE(runAndWait(verify));
+
+        const Solution solution = m_orchestrator.getSolution();
+        EXPECT_EQ(solution.DisabledBy("Check", "Use"),
+                  (Dependency {"Check", "Use", "Cal", "Ref", Dependency::Kind::value, "ref"}));
+        for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
+            SCOPED_TRACE(std::format("UUT {}", uut));
+            EXPECT_EQ(stateOf(solution, uut, "Cal", "Ref"), ExecutionState::disabled);
+            EXPECT_EQ(stateOf(solution, uut, "Check", "Use"), ExecutionState::disabled);
+            EXPECT_EQ(stateOf(solution, uut, "Check", "Other"), ExecutionState::passed);
+            EXPECT_EQ(stateOf(solution, uut, "After", "Last"), ExecutionState::passed);
+            EXPECT_EQ(sequenceEnd(uut, "Check"), Result::Incomplete);
+            EXPECT_EQ(m_orchestrator.getUutState(uut), Frasy::UutState::IncompletePassed);
+        }
+        ASSERT_TRUE(m_orchestrator.setTestEnable("Cal", "Ref", true));
+        std::lock_guard lock(m_eventsMutex);
+        m_events.clear();
+    }
+}
+
+// An undetected read of a disabled scope fails validation, so no UUT executes; without it, it fails the reader.
+TEST_F(OrchestratorSolutionTest, UndetectedDependency)
+{
+    ASSERT_TRUE(load("undetected"));
+    generateAndWait();
+    ASSERT_TRUE(m_orchestrator.getSolution().dependencies.empty());
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Src", "Ref", false));
+
+    ASSERT_TRUE(runAndWait(true));
+    for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
+        SCOPED_TRACE(std::format("UUT {}", uut));
+        EXPECT_EQ(m_orchestrator.getUutState(uut), Frasy::UutState::Error);
+        EXPECT_EQ(stateOf(m_orchestrator.getSolution(), uut, "Use", "Late"), ExecutionState::idle);
     }
 
-    // Enabled again by the operator: Lua's Enable is then harmless and R1 runs.
-    ASSERT_TRUE(m_orchestrator.setTestEnable("Re", "R1", true));
-    ASSERT_TRUE(runAndWait());
-    EXPECT_TRUE(std::filesystem::exists(m_root / "ran_r1"));
-    EXPECT_EQ(stateOf(m_orchestrator.getSolution(), 1, "Re", "R1"), ExecutionState::passed);
+    ASSERT_TRUE(runAndWait(false));
+    for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
+        SCOPED_TRACE(std::format("UUT {}", uut));
+        EXPECT_EQ(stateOf(m_orchestrator.getSolution(), uut, "Use", "Late"), ExecutionState::failed);
+    }
+}
+
+TEST_F(OrchestratorSolutionTest, SettersKeepMandatoryScopes)
+{
+    setMarker("strict");
+    ASSERT_TRUE(load("required"));
+    generateAndWait();
+
+    // Mandatory, holding a mandatory test, or read by one.
+    for (const auto& [sequence, test] : std::vector<std::pair<std::string, std::string>> {
+           {"Base", "Core"}, {"Base", "Ref"}, {"Base", "Src"}, {"Base", ""}, {"Check", "Use"}, {"Check", ""}}) {
+        SCOPED_TRACE(sequence + "/" + test);
+        EXPECT_FALSE(test.empty() ? m_orchestrator.setSequenceEnable(sequence, false)
+                                  : m_orchestrator.setTestEnable(sequence, test, false));
+    }
+    EXPECT_TRUE(m_orchestrator.setTestEnable("Base", "Extra", false));
+    EXPECT_TRUE(m_orchestrator.setTestEnable("Check", "Other", false));
+    EXPECT_TRUE(m_orchestrator.setTestEnable("Check", "Other", true));
+
+    // Met at validation and execution.
+    ASSERT_TRUE(runAndWait(true));
+    const Solution solution = m_orchestrator.getSolution();
+    for (std::size_t uut = 1; uut <= s_uutCount; ++uut) {
+        SCOPED_TRACE(std::format("UUT {}", uut));
+        EXPECT_EQ(stateOf(solution, uut, "Check", "Use"), ExecutionState::passed);
+        EXPECT_EQ(stateOf(solution, uut, "Base", "Core"), ExecutionState::passed);
+        EXPECT_EQ(stateOf(solution, uut, "Base", "Extra"), ExecutionState::disabled);
+        EXPECT_EQ(m_orchestrator.getUutState(uut), Frasy::UutState::IncompletePassed);
+    }
+}
+
+TEST_F(OrchestratorSolutionTest, RegenerationEnablesMandatory)
+{
+    ASSERT_TRUE(load("required"));
+    generateAndWait();
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Base", "Ref", false));
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Base", "Extra", false));
+
+    // Now mandatory: generation enables it again, and only it.
+    setMarker("strict");
+    generateAndWait();
+    const Solution solution = m_orchestrator.getSolution();
+    EXPECT_TRUE(solution.sequences.at("Base").tests.at("Ref").enabled);
+    EXPECT_FALSE(solution.sequences.at("Base").tests.at("Extra").enabled);
+    EXPECT_FALSE(m_orchestrator.setTestEnable("Base", "Ref", false));
 }
 
 TEST_F(OrchestratorSolutionTest, EnableSettersRefusedDuringRun)
@@ -1071,7 +1234,8 @@ protected:
     }
 };
 
-TEST_F(DemoTestViewerTest, EveryStateOnItsUut)
+// Without toggles: disabled and incomplete are reached in TogglesFromCpp.
+TEST_F(DemoTestViewerTest, StatesWithoutToggles)
 {
     ASSERT_TRUE(loadDemo());
     ASSERT_EQ(m_orchestrator.getMap().uuts.size(), 3u);
@@ -1099,17 +1263,12 @@ TEST_F(DemoTestViewerTest, EveryStateOnItsUut)
       {"Communication", "Transfer", {passed, skipped, passed}},
       {"Communication", "Link", {passed, passed, failed}},
       {"Communication", "Report", {passed, passed, idle}},
-      // Extended disabled from Lua: the sequence is incomplete.
-      {"Optional", "", {incomplete, incomplete, incomplete}},
-      {"Optional", "Basic", {passed, passed, passed}},
-      {"Optional", "Extended", {disabled, disabled, disabled}},
     });
     using enum Result;
     expectSequenceEnds({
       {"Measurements", {Pass, Fail, Pass}},
       {"Calibration", {Pass, Skipped, Pass}},
       {"Communication", {Pass, Fail, Fail}},
-      {"Optional", {Incomplete, Incomplete, Incomplete}},
     });
 }
 
@@ -1135,11 +1294,73 @@ TEST_F(DemoTestViewerTest, TogglesFromCpp)
       {"Communication", "", {passed, failed, failed}},
       {"Communication", "Handshake", {passed, failed, passed}},
       {"Communication", "Report", {passed, passed, idle}},
-      {"Optional", "Extended", {disabled, disabled, disabled}},
     });
     using enum Result;
     expectSequenceEnds({
       {"Measurements", {Incomplete, Fail, Incomplete}},
       {"Calibration", {Disabled, Disabled, Disabled}},
+    });
+}
+
+// Gain reads Voltage's value: toggling Voltage off disables Gain from the start, on every UUT.
+TEST_F(DemoTestViewerTest, ToggledValueSourceDisablesReader)
+{
+    ASSERT_TRUE(loadDemo());
+    generateAndWait();
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Measurements", "Voltage", false));
+    ASSERT_TRUE(runAndWait());
+
+    using enum ExecutionState;
+    expectStates({
+      {"Measurements", "", {incomplete, failed, incomplete}},
+      {"Measurements", "Voltage", {disabled, disabled, disabled}},
+      {"Calibration", "", {incomplete, skipped, incomplete}},
+      {"Calibration", "Offset", {passed, skipped, passed}},
+      {"Calibration", "Gain", {disabled, disabled, disabled}},
+    });
+    using enum Result;
+    expectSequenceEnds({
+      {"Measurements", {Incomplete, Fail, Incomplete}},
+      {"Calibration", {Incomplete, Skipped, Incomplete}},
+    });
+}
+
+// Supply is mandatory: neither it nor Power can be unticked.
+TEST_F(DemoTestViewerTest, MandatoryTestKeepsItsCheckbox)
+{
+    ASSERT_TRUE(loadDemo());
+    generateAndWait();
+    EXPECT_FALSE(m_orchestrator.setTestEnable("Power", "Supply", false));
+    EXPECT_FALSE(m_orchestrator.setSequenceEnable("Power", false));
+    EXPECT_TRUE(m_orchestrator.setTestEnable("Power", "Reset", false));
+    ASSERT_TRUE(runAndWait());
+
+    using enum ExecutionState;
+    expectStates({
+      {"Power", "", {incomplete, incomplete, incomplete}},
+      {"Power", "Supply", {passed, passed, passed}},
+      {"Power", "Reset", {disabled, disabled, disabled}},
+    });
+}
+
+// A disabled test counts as passed: the sequence requiring its incomplete sequence to pass still runs.
+TEST_F(DemoTestViewerTest, ToggledTestKeepsDependentsRunning)
+{
+    ASSERT_TRUE(loadDemo());
+    generateAndWait();
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Measurements", "Temperature", false));
+    ASSERT_TRUE(runAndWait());
+
+    using enum ExecutionState;
+    expectStates({
+      {"Measurements", "", {incomplete, failed, incomplete}},
+      {"Calibration", "", {passed, skipped, passed}},
+      {"Calibration", "Offset", {passed, skipped, passed}},
+      {"Calibration", "Gain", {passed, skipped, passed}},
+    });
+    using enum Result;
+    expectSequenceEnds({
+      {"Measurements", {Incomplete, Fail, Incomplete}},
+      {"Calibration", {Pass, Skipped, Pass}},
     });
 }
