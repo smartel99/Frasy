@@ -255,6 +255,10 @@ private:
 
     /// Start of a run: states back to idle (or disabled), disabled UUTs disabled everywhere.
     void resetRunStates();
+    /// UUTs the operator disabled, whose states show `disabled` whatever the enable flags.
+    [[nodiscard]] std::vector<std::size_t> disabledUuts() const;
+    /// Show the enable flags and disabled UUTs in the states, outside a run (Solution::ApplySelection()).
+    void applySelection();
     /// Write the run's disabled scopes into a validation or execution state's operator selection.
     void pushSelection(sol::state_view lua) const;
     bool runStageGenerate(bool regenerate = false);

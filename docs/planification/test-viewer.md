@@ -16,7 +16,7 @@ Builds on the existing skeleton in `Frasy/src/layers/test_viewer.{h,cpp}` (F6).
   | Running | filled orange |
   | Passed | filled green |
   | Failed / error | filled red |
-  | Incomplete (sequence with a disabled test, none failed) | **to be decided** (Phase 5) |
+  | Incomplete (sequence with a disabled test, none failed) | green ring, gray fill |
 
 - Sequences collapsed by default, auto-expand when they start, auto-collapse when they **pass**
   (failed ones stay open). Manual toggling by the operator is otherwise respected.
@@ -181,7 +181,27 @@ Needs 1–4 for real data, but can be developed against 1–3.
   on `running→passed` → `SetNextItemOpen(false)`. Only on transitions, so manual toggles stick.
   Switching UUT re-applies the rule from scratch for that UUT (running/failed open, others closed).
 - Optional: `SetScrollHereY()` when a test becomes running on the selected UUT.
-- Remove the skeleton's checkboxes and `setSequenceEnable` / `setTestEnable` from `TestViewer::Interface`.
+
+Done as:
+
+- `TestViewer::Interface` gains `GetUutState(uut)` and `IsRunning()` (additive). The UUT count comes from the
+  solution copy (state vectors are sized `uutCount + 1`), so no getter for it.
+- Rules without ImGui in `layers/test_viewer_rules.{h,cpp}`, tested by `FrasyTest_TestViewer`: bullet per
+  `ExecutionState` and `UutState` (`incomplete`: green ring, gray fill; `IncompleteFailed` is red), the fold
+  decision, the UUT count, the banner and the tooltip.
+- Folding also closes a sequence that ends `incomplete`, and opens on any change to failed or error (a failure seen
+  without its run, between two frames); a failed or errored one stays open. `SetNextItemOpen()` goes right before
+  `TreeNodeEx()`: the bullet's `Dummy()` would clear it.
+- Found while checking the GUI: states only followed the flags at generation and run start. `ApplySelection()`
+  updates idle/disabled states when a flag or a UUT's disabled state changes, and after a generation; a past
+  run's results stay.
+- Banner: "N sequences and M tests disabled: boards will end incomplete, not passed." (PR38: a disabled scope
+  makes the board incomplete, not failed).
+- Tooltip: the state, and for a scope disabled by the value cascade, the value it reads (`DisabledBy`, computed
+  only while hovered).
+- The checkboxes stay in a right-hand column, locked while running, until 6b moves them (agreed); removing them and
+  `setSequenceEnable` / `setTestEnable` from `TestViewer::Interface` moved to 6b.
+- `docs/panels/test-viewer.md` rewritten here (user-visible); Phase 7 keeps the rest of the docs.
 
 ### Phase 6a — Enable/disable wiring (before Phase 5)
 
@@ -331,13 +351,15 @@ and what they need; new queries (`DisabledBy`, `RequiredBy`).
 
 Needs 6a and 6c. Waits for the unlock decision (see open points).
 
+- Move the checkboxes out of the Test Viewer, and `setSequenceEnable` / `setTestEnable` out of
+  `TestViewer::Interface` (from Phase 5).
 - New `TestSelection` layer: same ordered tree, one checkbox per sequence/test, all inside
   `BeginDisabled(isRunning())`. "Enable all" button.
 - Not in the operator's menu or hotkeys. How it's unlocked is **to be decided** (see open points).
 
 ### Phase 7 — Docs
 
-- Rewrite `docs/panels/test-viewer.md` (drop the "not yet implemented" warning, document bullets/selector/folding).
+- `docs/panels/test-viewer.md` was rewritten in Phase 5; update it again when 6b moves the checkboxes.
 - Model changes in `docs/architecture/test-lifecycle.md` are updated in each phase that changes them.
 
 ## Verification
@@ -369,7 +391,6 @@ preconditions). It is Debug only (other configurations verify the `lua/user` has
   `MainApplicationLayer`, default `false`), a `config.json` key, build type (non-Dist only), or a mix.
   Any of these is public API and is flagged before implementation.
 - Whether enable flags persist across runs (current plan) or reset after each run.
-- Bullet of an `incomplete` sequence (Phase 5).
 
 ## Found along the way (separate follow-ups)
 

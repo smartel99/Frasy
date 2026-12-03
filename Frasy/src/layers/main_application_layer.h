@@ -95,6 +95,8 @@ protected:
 private:
     Models::Solution GetSolution() override { return m_orchestrator.getSolution(); }
     std::uint64_t    GetSolutionRevision() override { return m_orchestrator.getSolutionRevision(); }
+    UutState         GetUutState(std::size_t uut) override { return m_orchestrator.getUutState(uut); }
+    bool             IsRunning() override { return m_orchestrator.isRunning(); }
     void             generate() override;
     void             setTestEnable(const std::string& sequence, const std::string& test, bool enable) override;
     void             setSequenceEnable(const std::string& sequence, bool enable) override;

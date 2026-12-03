@@ -1325,6 +1325,47 @@ TEST_F(DemoTestViewerTest, ToggledValueSourceDisablesReader)
     });
 }
 
+// Before a run, unticking shows at once: Voltage, and Gain, which reads its value. Ticking back restores them.
+TEST_F(DemoTestViewerTest, TogglesShowBeforeRun)
+{
+    ASSERT_TRUE(loadDemo());
+    generateAndWait();
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Measurements", "Voltage", false));
+    using enum ExecutionState;
+    expectStates({
+      {"Measurements", "Voltage", {disabled, disabled, disabled}},
+      {"Calibration", "Gain", {disabled, disabled, disabled}},
+      {"Calibration", "Offset", {idle, idle, idle}},
+    });
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Measurements", "Voltage", true));
+    expectStates({
+      {"Measurements", "Voltage", {idle, idle, idle}},
+      {"Calibration", "Gain", {idle, idle, idle}},
+    });
+}
+
+// A disabled UUT shows disabled at once, and the selection again once enabled.
+TEST_F(DemoTestViewerTest, DisabledUutShowsBeforeRun)
+{
+    ASSERT_TRUE(loadDemo());
+    generateAndWait();
+    m_orchestrator.toggleUut(2);
+    ASSERT_TRUE(m_orchestrator.setTestEnable("Measurements", "Voltage", false));
+    using enum ExecutionState;
+    expectStates({
+      {"Power", "", {idle, disabled, idle}},
+      {"Power", "Supply", {idle, disabled, idle}},
+      {"Measurements", "Voltage", {disabled, disabled, disabled}},
+    });
+    m_orchestrator.toggleUut(2);
+    expectStates({
+      {"Power", "", {idle, idle, idle}},
+      {"Power", "Supply", {idle, idle, idle}},
+      {"Measurements", "Voltage", {disabled, disabled, disabled}},
+      {"Calibration", "Gain", {disabled, disabled, disabled}},
+    });
+}
+
 // Supply is mandatory: neither it nor Power can be unticked.
 TEST_F(DemoTestViewerTest, MandatoryTestKeepsItsCheckbox)
 {
