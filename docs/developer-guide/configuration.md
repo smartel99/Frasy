@@ -108,6 +108,31 @@ The default whitelist entry (`vid: 1155`, `pid: 42180`, `mi: 0`) matches SMarTes
 
 Set automatically when the user maximizes or restores the window.
 
+### `admin_password_hash`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `admin_password_hash` | string | absent | SHA-256 of the [admin mode](../panels/index.md#admin-mode) password, 64 hex digits |
+
+Written when the password is changed from **Admin → Change password...**, and saved at once; if `config.json` can't
+be written, the password stays as it was. Without the key, or when it isn't a SHA-256 hash (a warning is logged), the
+default password `frasy` applies: remove the key to reset the password.
+
+!!! warning "Builds and deployments reset it"
+    A password changed from the application lives only in the runtime copy, which the next build or deployment
+    replaces with `src/config.json` (see [File Location](#file-location)). To keep a station's password, put its
+    hash in `src/config.json`.
+
+To produce the hash by hand, hash the password with PowerShell:
+
+```powershell
+$bytes = [Text.Encoding]::UTF8.GetBytes('my password')
+-join ([Security.Cryptography.SHA256]::Create().ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') })
+```
+
+!!! note
+    Admin mode is a hurdle for operators, not security: anyone who can edit `config.json` can reset it.
+
 ### `UserConfigPath`
 
 | Key | Type | Default | Description |
@@ -211,7 +236,8 @@ flowchart LR
 - **Use `value()` with defaults.** Always read config entries with `cfg.value("key", default)`
   instead of `cfg["key"]` to gracefully handle missing keys.
 - **Don't store secrets.** `config.json` is a plain text file shipped alongside the
-  application. Don't put API keys, passwords, or other sensitive data in it.
+  application. Don't put API keys, passwords, or other sensitive data in it. The admin password's hash is the
+  deliberate exception: admin mode only keeps operators out of setup features, it isn't security.
 - **Version your schema.** If your application evolves and config keys change meaning, consider
   adding a version key (e.g., `"configVersion": 2`) and migrating old formats on load.
 - **The config is a JSON object.** The top level must be a JSON object (`{}`). If it's anything

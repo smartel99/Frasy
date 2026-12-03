@@ -31,6 +31,7 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
         cpp-httplib
         webview2
         Ws2_32.lib
+        Bcrypt.lib
 )
 target_include_directories(${PROJECT_NAME} PUBLIC
         ${CMAKE_CURRENT_LIST_DIR}/Frasy/src

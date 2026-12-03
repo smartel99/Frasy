@@ -48,22 +48,29 @@ nlohmann::json Interpreter::loadConfig()
     return json;
 }
 
-void Interpreter::saveConfig() const
+bool Interpreter::saveConfig() const
 {
-    if (std::filesystem::exists(configFilepath)) { std::filesystem::remove(configFilepath); }
     try {
+        if (std::filesystem::exists(configFilepath)) { std::filesystem::remove(configFilepath); }
         std::ofstream ofs(configFilepath, std::ios::out | std::ios::binary | std::ios::trunc);
         try {
             ofs << std::setw(4) << m_config << std::endl;
         }
         catch (const std::exception& e) {
             BR_APP_ERROR("Failed to write config to file. Reason: {}", e.what());
+            return false;
         }
         ofs.close();
+        if (!ofs) {
+            BR_APP_ERROR("Failed to write config to file.");
+            return false;
+        }
     }
     catch (const std::exception& e) {
         BR_APP_ERROR("Failure during IO operation on config file. Reason: {}", e.what());
+        return false;
     }
+    return true;
 }
 
 void Interpreter::setProductProvider(std::unique_ptr<Headless::ProductProvider> provider)
