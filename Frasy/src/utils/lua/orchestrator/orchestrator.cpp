@@ -673,7 +673,7 @@ bool Orchestrator::runStageVerify(sol::state_view team)
             std::map<std::size_t, bool> results;
             for (auto& uut : devices) {
                 if (m_uutStates[uut] == UutState::Disabled) { continue; }
-                threads.emplace_back(Brigerad::MakeThread([&, uut, team] {
+                threads.emplace_back(Brigerad::MakeThread([&, uut] {
                     sol::state lua;
                     if (!initLua(sol::state_view(lua), uut, Stage::validation)) { return; }
                     loadEnvironment(sol::state_view(lua), m_environment);
@@ -777,7 +777,7 @@ void Orchestrator::runStageExecute(sol::state_view team, const std::vector<std::
                 std::vector<std::jthread> threads;
                 threads.reserve(devices.size());
                 for (auto& uut : devices) {
-                    threads.emplace_back(Brigerad::MakeThread([&, uut, team] {
+                    threads.emplace_back(Brigerad::MakeThread([&, uut] {
                         if (!Brigerad::SetThreadName(Brigerad::GetCurrentThread(), std::format("UUT {}", uut))) {
                             BR_LOG_ERROR(s_tag, "Unable to set thread name");
                         }
