@@ -690,7 +690,7 @@ bool Orchestrator::runStageVerify(sol::state_view team)
                     auto rls = load_solution(solutionFile);
                     if (!rls.valid()) {
                         sol::error err = rls;
-                        lua["Log"]["e"](err.what());
+                        lua["Log"]["E"](err.what());
                         std::lock_guard lock {mutex};
                         results[uut] = false;
                         return;
@@ -701,7 +701,7 @@ bool Orchestrator::runStageVerify(sol::state_view team)
                     auto rv = verify();
                     if (!rv.valid()) {
                         sol::error err = rv;
-                        lua["Log"]["e"](err.what());
+                        lua["Log"]["E"](err.what());
                         std::lock_guard lock {mutex};
                         results[uut] = false;
                         return;
@@ -842,8 +842,7 @@ void Orchestrator::runStageExecute(sol::state_view team, const std::vector<std::
                             auto result = run(is);
                             if (!result.valid()) {
                                 sol::error err = result;
-                                BR_LUA_ERROR(err.what());
-                                lua["Log"]["e"](err.what());
+                                lua["Log"]["E"](err.what());
                             }
                             std::lock_guard lock {mutex};
                             results[uut] = result.valid();
