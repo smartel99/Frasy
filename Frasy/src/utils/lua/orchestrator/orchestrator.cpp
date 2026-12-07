@@ -668,9 +668,11 @@ bool Orchestrator::runStageVerify(sol::state_view team)
                     if (leader == uut) { teams[leader] = Team(teamPlayers.size()); }
                 }
             }
-            std::vector<std::jthread>   threads;
+            // Declared before threads so they outlive the joins if spawning throws.
             std::mutex                  mutex;
             std::map<std::size_t, bool> results;
+            std::vector<std::jthread>   threads;
+            threads.reserve(devices.size());
             for (auto& uut : devices) {
                 if (m_uutStates[uut] == UutState::Disabled) { continue; }
                 threads.emplace_back(Brigerad::MakeThread([&, uut] {
