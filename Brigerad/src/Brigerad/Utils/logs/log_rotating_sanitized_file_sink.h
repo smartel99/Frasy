@@ -30,8 +30,7 @@
 
 // Imported from rotating_file_sink.h because it is final for some reasons
 template<typename Mutex>
-class LogRotatingSanitizedFileSink final : public spdlog::sinks::base_sink<Mutex>
-{
+class LogRotatingSanitizedFileSink final : public spdlog::sinks::base_sink<Mutex> {
 public:
     LogRotatingSanitizedFileSink(spdlog::filename_t                 base_filename,
                                  std::size_t                        max_size,
@@ -45,14 +44,12 @@ public:
     {
         if (max_size == 0) { spdlog::throw_spdlog_ex("rotating sink constructor: max_size arg cannot be zero"); }
 
-        if (max_files > 200000)
-        {
+        if (max_files > 200000) {
             spdlog::throw_spdlog_ex("rotating sink constructor: max_files arg cannot exceed 200000");
         }
         file_helper_.open(calc_filename(base_filename_, 0));
         current_size_ = file_helper_.size();    // expensive. called only once
-        if (rotate_on_open && current_size_ > 0)
-        {
+        if (rotate_on_open && current_size_ > 0) {
             rotate_();
             current_size_ = 0;
         }
@@ -86,11 +83,9 @@ protected:
         // rotate if the new estimated file size exceeds max size.
         // rotate only if the real size > 0 to better deal with full disk (see issue #2261).
         // we only check the real size when new_size > max_size_ because it is relatively expensive.
-        if (new_size > max_size_)
-        {
+        if (new_size > max_size_) {
             file_helper_.flush();
-            if (file_helper_.size() > 0)
-            {
+            if (file_helper_.size() > 0) {
                 rotate_();
                 new_size = formatted.size();
             }
@@ -104,15 +99,19 @@ private:
     std::string sanitize_(spdlog::details::log_msg msg)
     {
         std::stringstream stream;
-        for (const uint8_t c : msg.payload)
-        {
-            if (std::iscntrl(c) != 0)
-            {
+        for (const uint8_t c : msg.payload) {
+            if (std::iscntrl(c) != 0) {
                 stream << "\\0" << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(c);
             }
-            else if (c == '\\') { stream << "\\\\"; }
-            else if (c == '\"') { stream << "\\\""; }
-            else { stream << static_cast<char>(c); }
+            else if (c == '\\') {
+                stream << "\\\\";
+            }
+            else if (c == '\"') {
+                stream << "\\\"";
+            }
+            else {
+                stream << static_cast<char>(c);
+            }
         }
         return stream.str();
     }
@@ -128,20 +127,17 @@ private:
         using spdlog::details::os::path_exists;
 
         file_helper_.close();
-        for (auto i = max_files_; i > 0; --i)
-        {
+        for (auto i = max_files_; i > 0; --i) {
             spdlog::filename_t src = calc_filename(base_filename_, i - 1);
             if (!path_exists(src)) { continue; }
             spdlog::filename_t target = calc_filename(base_filename_, i);
 
-            if (!rename_file_(src, target))
-            {
+            if (!rename_file_(src, target)) {
                 // if failed try again after a small delay.
                 // this is a workaround to a windows issue, where very high rotation
                 // rates can cause the rename to fail with permission denied (because of antivirus?).
                 spdlog::details::os::sleep_for_millis(100);
-                if (!rename_file_(src, target))
-                {
+                if (!rename_file_(src, target)) {
                     file_helper_.reopen(
                       true);    // truncate the log file anyway to prevent it to grow beyond its limit!
                     current_size_ = 0;
