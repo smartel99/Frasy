@@ -252,8 +252,6 @@ CliArgs CliArgs::parse(int argc, char** argv)
 }
 
 const CliArgs& CliArgs::get()
-{
-    return s_instance;
-}
+{ return s_instance; }
 
 }    // namespace Frasy
