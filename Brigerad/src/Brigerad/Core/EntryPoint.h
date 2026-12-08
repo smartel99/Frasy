@@ -16,6 +16,7 @@
 
 #include <frasy_interpreter.h>
 #include <utils/cli/cli_args.h>
+#include <utils/cli/console_policy.h>
 #include <utils/headless/headless_runner.h>
 #include <utils/mcp/mcp_relay.h>
 #include <utils/mcp/mcp_runner.h>
@@ -44,11 +45,16 @@ int main(int argc, char** argv)
     BR_BEGIN_GUARDED_SCOPE
     {
         BR_PROFILE_BEGIN_SESSION("Init", "BrigeradProfile-Startup.json");
+        const auto console = Frasy::consolePolicy(cliArgs);
+        const auto detach  = console.detachConsole ? Frasy::detachOwnedConsole() : Frasy::ConsoleDetach::Shared;
         cpptrace::register_terminate_handler();
         cpptrace::absorb_trace_exceptions(true);
         Brigerad::_internalDoNotUse::initExceptionHandling();
-        Brigerad::Log::Init(cliArgs.headless || cliArgs.mcpServer,
-                            (cliArgs.headless || cliArgs.mcpServer) && !cliArgs.verbose);
+        Brigerad::Log::Init(console.logToStderr, !console.logToConsole);
+        if (detach == Frasy::ConsoleDetach::Failed) { BR_CORE_WARN("Unable to detach from the console"); }
+        else if (detach == Frasy::ConsoleDetach::Freed) {
+            BR_CORE_INFO("No windowless console on this Windows: console tools started from Lua open a window");
+        }
 
         BR_PROFILE_END_SESSION();
         auto app = Brigerad::CreateApplication(argc, argv);
