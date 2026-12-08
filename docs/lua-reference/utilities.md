@@ -52,7 +52,7 @@ Log.D(s)
 
 ### `Print(t, max_depth?)`
 
-Prints any Lua value to stdout. Like `ToString()` but outputs directly via `print()`.
+Prints any Lua value through `print()`, which logs it at info level (see [Logging](logging.md#print)). Like `ToString()`, but logged directly.
 
 ```lua
 Print(myTable, 2)  -- print up to 2 levels deep

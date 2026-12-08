@@ -4,6 +4,7 @@ add_executable(FrasyTest_Utils
     maybe.cpp
     bitwise.cpp
     stringize_values.cpp
+    print_redirect.cpp
     json_escape.cpp
 )
 target_link_libraries(FrasyTest_Utils PRIVATE Frasy GTest::gtest_main)

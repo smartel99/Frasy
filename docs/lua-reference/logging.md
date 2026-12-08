@@ -51,7 +51,22 @@ Log messages appear in the **Log Window** panel (++f2++). Each entry shows:
 - **Message** — your text
 - **Source location** — file and line number (if enabled in config)
 
-Messages are also written to the application's log file on disk.
+Messages are also written to the application's log file on disk (`logs/frasy/log.json`). The
+console only shows them with `--verbose`.
+
+---
+
+## `print`
+
+Lua's `print` goes to the same place: each call logs one line at info level on the UUT's logger
+(e.g., `UUT1`). Arguments go through `tostring` and are separated by tabs, as in standard Lua.
+
+```lua
+print("Voltage", 3.3)    -- UUT1 info: "Voltage\t3.3"
+```
+
+Prefer `Log.*` in test scripts, since it lets you pick the level. `io.write` still writes to
+stdout: in the GUI, that output is lost unless Frasy was started from a terminal.
 
 ---
 

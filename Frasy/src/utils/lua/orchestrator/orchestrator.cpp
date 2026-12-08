@@ -26,6 +26,7 @@
 #include "../ode_deserializer.h"
 #include "../ode_serializer.h"
 #include "../team.h"
+#include "utils/lua/print_redirect.h"
 #include "utils/lua/save_as_json.h"
 
 #include "Brigerad/Core/Thread.h"
@@ -1057,6 +1058,7 @@ void Orchestrator::importLog(sol::state_view lua, std::size_t uut, [[maybe_unuse
     lua["Log"]["I"] = [uut](const std::string& message) { BR_LOG_INFO(std::format("UUT{}", uut), message); };
     lua["Log"]["D"] = [uut](const std::string& message) { BR_LOG_DEBUG(std::format("UUT{}", uut), message); };
     lua["Log"]["T"] = [uut](const std::string& message) { BR_LOG_TRACE(std::format("UUT{}", uut), message); };
+    redirectPrint(lua, [uut](const std::string& line) { BR_LOG_INFO(std::format("UUT{}", uut), line); });
 }
 #pragma endregion
 
