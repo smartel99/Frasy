@@ -17,6 +17,8 @@
 #ifndef BRIDGERAD_UTILS_LOGS_LOG_ROTATING_SANITIZED_FILE_SINK_H
 #define BRIDGERAD_UTILS_LOGS_LOG_ROTATING_SANITIZED_FILE_SINK_H
 
+#include "Brigerad/Utils/logs/json_escape.h"
+
 #include <chrono>
 #include <iomanip>
 #include <iostream>
@@ -96,25 +98,8 @@ protected:
     void flush_() override { file_helper_.flush(); }
 
 private:
-    std::string sanitize_(spdlog::details::log_msg msg)
-    {
-        std::stringstream stream;
-        for (const uint8_t c : msg.payload) {
-            if (std::iscntrl(c) != 0) {
-                stream << "\\0" << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(c);
-            }
-            else if (c == '\\') {
-                stream << "\\\\";
-            }
-            else if (c == '\"') {
-                stream << "\\\"";
-            }
-            else {
-                stream << static_cast<char>(c);
-            }
-        }
-        return stream.str();
-    }
+    static std::string sanitize_(const spdlog::details::log_msg& msg)
+    { return Brigerad::Logs::escapeJson(std::string_view(msg.payload.data(), msg.payload.size())); }
 
     // Rotate files:
     // log.txt -> log.1.txt
