@@ -1231,6 +1231,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#admin_password_hash" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        admin_password_hash
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#userconfigpath" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2121,6 +2132,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#admin_password_hash" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        admin_password_hash
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#userconfigpath" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2422,6 +2444,42 @@ are persisted automatically.</p>
 </tbody>
 </table>
 <p>Set automatically when the user maximizes or restores the window.</p>
+<h3 id="admin_password_hash"><code>admin_password_hash</code><a class="headerlink" href="#admin_password_hash" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>admin_password_hash</code></td>
+<td>string</td>
+<td>absent</td>
+<td>SHA-256 of the <a href="../../panels/#admin-mode">admin mode</a> password, 64 hex digits</td>
+</tr>
+</tbody>
+</table>
+<p>Written when the password is changed from <strong>Admin → Change password...</strong>, and saved at once; if <code>config.json</code> can't
+be written, the password stays as it was. Without the key, or when it isn't a SHA-256 hash (a warning is logged), the
+default password <code>frasy</code> applies: remove the key to reset the password.</p>
+<div class="admonition warning">
+<p class="admonition-title">Builds and deployments reset it</p>
+<p>A password changed from the application lives only in the runtime copy, which the next build or deployment
+replaces with <code>src/config.json</code> (see <a href="#file-location">File Location</a>). To keep a station's password, put its
+hash in <code>src/config.json</code>.</p>
+</div>
+<p>To produce the hash by hand, hash the password with PowerShell:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nv">$bytes</span> <span class="p">=</span> <span class="no">[Text.Encoding]</span><span class="p">::</span><span class="n">UTF8</span><span class="p">.</span><span class="n">GetBytes</span><span class="p">(</span><span class="s1">'my password'</span><span class="p">)</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">-join</span> <span class="p">(</span><span class="no">[Security.Cryptography.SHA256]</span><span class="p">::</span><span class="n">Create</span><span class="p">().</span><span class="n">ComputeHash</span><span class="p">(</span><span class="nv">$bytes</span><span class="p">)</span> <span class="p">|</span> <span class="k">ForEach</span><span class="n">-Object</span> <span class="p">{</span> <span class="nv">$_</span><span class="p">.</span><span class="n">ToString</span><span class="p">(</span><span class="s1">'x2'</span><span class="p">)</span> <span class="p">})</span>
+</code></pre></div>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Admin mode is a hurdle for operators, not security: anyone who can edit <code>config.json</code> can reset it.</p>
+</div>
 <h3 id="userconfigpath"><code>UserConfigPath</code><a class="headerlink" href="#userconfigpath" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -2450,36 +2508,36 @@ internally — it's up to your application to load and interpret it.</p>
 ignores keys it doesn't recognize.</p>
 <h3 id="initializing-custom-keys">Initializing Custom Keys<a class="headerlink" href="#initializing-custom-keys" title="Permanent link">&para;</a></h3>
 <p>In your <code>Interpreter</code> subclass constructor, ensure your keys exist with sensible defaults:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">MyFrasyInterpreter</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Frasy</span><span class="o">::</span><span class="n">Interpreter</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="k">public</span><span class="o">:</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span><span class="n">MyFrasyInterpreter</span><span class="p">()</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Interpreter</span><span class="p">(</span><span class="s">"My App"</span><span class="p">)</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">    </span><span class="p">{</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">        </span><span class="c1">// Initialize product-specific config if not present</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">        </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">m_config</span><span class="p">[</span><span class="s">"MyApp"</span><span class="p">].</span><span class="n">empty</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">            </span><span class="n">m_config</span><span class="p">[</span><span class="s">"MyApp"</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">                </span><span class="p">{</span><span class="s">"defaultOperator"</span><span class="p">,</span><span class="w"> </span><span class="s">""</span><span class="p">},</span>
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="w">                </span><span class="p">{</span><span class="s">"stressTestRepeat"</span><span class="p">,</span><span class="w"> </span><span class="mi">10</span><span class="p">},</span>
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="w">                </span><span class="p">{</span><span class="s">"autoOpenResults"</span><span class="p">,</span><span class="w"> </span><span class="nb">true</span><span class="p">}</span>
-<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="w">            </span><span class="p">};</span>
-<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="w">        </span><span class="p">}</span>
-<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="w">        </span><span class="n">pushLayer</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">MyMainApplicationLayer</span><span class="p">());</span>
-<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="w">    </span><span class="p">}</span>
-<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="p">};</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">MyFrasyInterpreter</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">Frasy</span><span class="o">::</span><span class="n">Interpreter</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="k">public</span><span class="o">:</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">    </span><span class="n">MyFrasyInterpreter</span><span class="p">()</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Interpreter</span><span class="p">(</span><span class="s">"My App"</span><span class="p">)</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">    </span><span class="p">{</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">        </span><span class="c1">// Initialize product-specific config if not present</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">        </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">m_config</span><span class="p">[</span><span class="s">"MyApp"</span><span class="p">].</span><span class="n">empty</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">            </span><span class="n">m_config</span><span class="p">[</span><span class="s">"MyApp"</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">                </span><span class="p">{</span><span class="s">"defaultOperator"</span><span class="p">,</span><span class="w"> </span><span class="s">""</span><span class="p">},</span>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="w">                </span><span class="p">{</span><span class="s">"stressTestRepeat"</span><span class="p">,</span><span class="w"> </span><span class="mi">10</span><span class="p">},</span>
+<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="w">                </span><span class="p">{</span><span class="s">"autoOpenResults"</span><span class="p">,</span><span class="w"> </span><span class="nb">true</span><span class="p">}</span>
+<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="w">            </span><span class="p">};</span>
+<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a><span class="w">        </span><span class="p">}</span>
+<a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a><span class="w">        </span><span class="n">pushLayer</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">MyMainApplicationLayer</span><span class="p">());</span>
+<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="p">};</span>
 </code></pre></div>
 <h3 id="reading-values">Reading Values<a class="headerlink" href="#reading-values" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1">// Read with a default fallback</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="k">auto</span><span class="w"> </span><span class="n">repeat</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Frasy</span><span class="o">::</span><span class="n">Interpreter</span><span class="o">::</span><span class="n">Get</span><span class="p">().</span><span class="n">getConfig</span><span class="p">().</span><span class="n">value</span><span class="p">(</span><span class="s">"stressTestRepeat"</span><span class="p">,</span><span class="w"> </span><span class="mi">10</span><span class="p">);</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="c1">// Read nested values</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">cfg</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Frasy</span><span class="o">::</span><span class="n">Interpreter</span><span class="o">::</span><span class="n">Get</span><span class="p">().</span><span class="n">getConfig</span><span class="p">();</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">op</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">cfg</span><span class="p">[</span><span class="s">"MyApp"</span><span class="p">].</span><span class="n">value</span><span class="p">(</span><span class="s">"defaultOperator"</span><span class="p">,</span><span class="w"> </span><span class="s">""</span><span class="p">);</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="c1">// Read with a default fallback</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="k">auto</span><span class="w"> </span><span class="n">repeat</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Frasy</span><span class="o">::</span><span class="n">Interpreter</span><span class="o">::</span><span class="n">Get</span><span class="p">().</span><span class="n">getConfig</span><span class="p">().</span><span class="n">value</span><span class="p">(</span><span class="s">"stressTestRepeat"</span><span class="p">,</span><span class="w"> </span><span class="mi">10</span><span class="p">);</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="c1">// Read nested values</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">cfg</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Frasy</span><span class="o">::</span><span class="n">Interpreter</span><span class="o">::</span><span class="n">Get</span><span class="p">().</span><span class="n">getConfig</span><span class="p">();</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">op</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">cfg</span><span class="p">[</span><span class="s">"MyApp"</span><span class="p">].</span><span class="n">value</span><span class="p">(</span><span class="s">"defaultOperator"</span><span class="p">,</span><span class="w"> </span><span class="s">""</span><span class="p">);</span>
 </code></pre></div>
 <h3 id="writing-values">Writing Values<a class="headerlink" href="#writing-values" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">cfg</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Frasy</span><span class="o">::</span><span class="n">Interpreter</span><span class="o">::</span><span class="n">Get</span><span class="p">().</span><span class="n">getConfig</span><span class="p">();</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">cfg</span><span class="p">[</span><span class="s">"LastProduct"</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_activeProduct</span><span class="p">;</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="c1">// Persist immediately (otherwise saved on exit)</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">Frasy</span><span class="o">::</span><span class="n">Interpreter</span><span class="o">::</span><span class="n">Get</span><span class="p">().</span><span class="n">saveConfig</span><span class="p">();</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">cfg</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Frasy</span><span class="o">::</span><span class="n">Interpreter</span><span class="o">::</span><span class="n">Get</span><span class="p">().</span><span class="n">getConfig</span><span class="p">();</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">cfg</span><span class="p">[</span><span class="s">"LastProduct"</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_activeProduct</span><span class="p">;</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="c1">// Persist immediately (otherwise saved on exit)</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="n">Frasy</span><span class="o">::</span><span class="n">Interpreter</span><span class="o">::</span><span class="n">Get</span><span class="p">().</span><span class="n">saveConfig</span><span class="p">();</span>
 </code></pre></div>
 <h3 id="common-application-keys">Common Application Keys<a class="headerlink" href="#common-application-keys" title="Permanent link">&para;</a></h3>
 <p>Here are keys commonly added by applications:</p>
@@ -2539,7 +2597,8 @@ ignores keys it doesn't recognize.</p>
 <li><strong>Use <code>value()</code> with defaults.</strong> Always read config entries with <code>cfg.value("key", default)</code>
   instead of <code>cfg["key"]</code> to gracefully handle missing keys.</li>
 <li><strong>Don't store secrets.</strong> <code>config.json</code> is a plain text file shipped alongside the
-  application. Don't put API keys, passwords, or other sensitive data in it.</li>
+  application. Don't put API keys, passwords, or other sensitive data in it. The admin password's hash is the
+  deliberate exception: admin mode only keeps operators out of setup features, it isn't security.</li>
 <li><strong>Version your schema.</strong> If your application evolves and config keys change meaning, consider
   adding a version key (e.g., <code>"configVersion": 2</code>) and migrating old formats on load.</li>
 <li><strong>The config is a JSON object.</strong> The top level must be a JSON object (<code>{}</code>). If it's anything

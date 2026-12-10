@@ -1141,6 +1141,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#admin-mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Admin Mode
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#accessing-the-orchestrator" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2087,6 +2098,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#admin-mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Admin Mode
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#accessing-the-orchestrator" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2201,6 +2223,8 @@ your operator-facing interface lives. You customize it by overriding virtual met
         #makeResultViewerVisible()
         #makeResultAnalyzerVisible()
         #makeTestViewerVisible()
+        #isAdminMode() bool
+        #requestAdminMode(onUnlock)
         #m_orchestrator Orchestrator
         #m_canOpen CanOpen
     }
@@ -2216,7 +2240,7 @@ your operator-facing interface lives. You customize it by overriding virtual met
     MainApplicationLayer &lt;|-- MyMainApplicationLayer</code></pre>
 <p>The framework handles:</p>
 <ul>
-<li>The main menu bar (File, View, ?)</li>
+<li>The main menu bar (File, View, Admin, ?)</li>
 <li>Panel lifecycle and hotkey toggling (F2–F8)</li>
 <li>Window docking and lock/unlock behavior</li>
 <li>Popup rendering for Lua <code>Popup()</code> calls</li>
@@ -2297,7 +2321,7 @@ you just render your widgets inside it.</p>
 <hr />
 <h2 id="adding-menu-items">Adding Menu Items<a class="headerlink" href="#adding-menu-items" title="Permanent link">&para;</a></h2>
 <p>Override <code>appendToMainTabBar()</code> to inject custom menus into the main menu bar. Your menus
-appear between the built-in <strong>View</strong> and <strong>?</strong> menus.</p>
+appear between the built-in <strong>View</strong> and <strong>Admin</strong> menus.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kt">void</span><span class="w"> </span><span class="nf">MyMainApplicationLayer::appendToMainTabBar</span><span class="p">()</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="p">{</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">ImGui</span><span class="o">::</span><span class="n">BeginMenu</span><span class="p">(</span><span class="s">"Tools"</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
@@ -2312,31 +2336,63 @@ appear between the built-in <strong>View</strong> and <strong>?</strong> menus.<
 <a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="p">}</span>
 </code></pre></div>
 <hr />
+<h2 id="admin-mode">Admin Mode<a class="headerlink" href="#admin-mode" title="Permanent link">&para;</a></h2>
+<p>Setup or debug features can be kept from operators behind the <a href="../../panels/#admin-mode">admin mode</a>:</p>
+<ul>
+<li><code>isAdminMode()</code> is true while it is unlocked.</li>
+<li><code>requestAdminMode(onUnlock)</code> asks for the password unless it is already unlocked, then calls <code>onUnlock</code>: in this
+  frame's or the next frame's render, outside any ImGui window, so it can focus a panel or open a popup. A cancelled
+  prompt drops it, and a second request replaces it.</li>
+</ul>
+<p>Both are for the UI thread only, not orchestrator callbacks.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kt">void</span><span class="w"> </span><span class="nf">MyMainApplicationLayer::onUpdate</span><span class="p">(</span><span class="n">Brigerad</span><span class="o">::</span><span class="n">Timestep</span><span class="w"> </span><span class="n">ts</span><span class="p">)</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="p">{</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span><span class="n">MainApplicationLayer</span><span class="o">::</span><span class="n">onUpdate</span><span class="p">(</span><span class="n">ts</span><span class="p">);</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">    </span><span class="c1">// isKeyPressed() is true for as long as the key is held: act on the press only.</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="n">f10</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Brigerad</span><span class="o">::</span><span class="n">Input</span><span class="o">::</span><span class="n">isKeyPressed</span><span class="p">(</span><span class="n">Brigerad</span><span class="o">::</span><span class="n">KeyCode</span><span class="o">::</span><span class="n">F10</span><span class="p">);</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">f10</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="o">!</span><span class="n">m_f10Held</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">        </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">isAdminMode</span><span class="p">())</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">m_skipVerification</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">!</span><span class="n">m_skipVerification</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">        </span><span class="k">else</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">requestAdminMode</span><span class="p">([</span><span class="k">this</span><span class="p">]</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">m_skipVerification</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span><span class="w"> </span><span class="p">});</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="w">    </span><span class="n">m_f10Held</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">f10</span><span class="p">;</span>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="w">    </span><span class="c1">// Off again once admin mode is locked.</span>
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">isAdminMode</span><span class="p">())</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">m_skipVerification</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="p">}</span>
+<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a>
+<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="kt">void</span><span class="w"> </span><span class="nf">MyMainApplicationLayer::appendToMainTabBar</span><span class="p">()</span>
+<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="p">{</span>
+<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">ImGui</span><span class="o">::</span><span class="n">BeginMenu</span><span class="p">(</span><span class="s">"Tools"</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a><span class="w">        </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">ImGui</span><span class="o">::</span><span class="n">MenuItem</span><span class="p">(</span><span class="s">"Calibrate DAQ"</span><span class="p">))</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">requestAdminMode</span><span class="p">([</span><span class="k">this</span><span class="p">]</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">startCalibration</span><span class="p">();</span><span class="w"> </span><span class="p">});</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a><span class="w">        </span><span class="n">ImGui</span><span class="o">::</span><span class="n">EndMenu</span><span class="p">();</span>
+<a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a><span class="p">}</span>
+</code></pre></div>
+<hr />
 <h2 id="accessing-the-orchestrator">Accessing the Orchestrator<a class="headerlink" href="#accessing-the-orchestrator" title="Permanent link">&para;</a></h2>
 <p>The orchestrator (<code>m_orchestrator</code>) is a protected member available in your subclass. Common
 operations:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1">// Load a product's Lua files</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">loadUserFiles</span><span class="p">(</span><span class="n">environmentPath</span><span class="p">,</span><span class="w"> </span><span class="n">testsDir</span><span class="p">);</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="c1">// Start a test run</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">runSolution</span><span class="p">(</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">    </span><span class="n">operatorName</span><span class="p">,</span><span class="w">          </span><span class="c1">// std::string</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">    </span><span class="n">serialNumbers</span><span class="p">,</span><span class="w">         </span><span class="c1">// std::vector&lt;std::string&gt; — one per UUT</span>
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">    </span><span class="n">regenerate</span><span class="p">,</span><span class="w">            </span><span class="c1">// bool — force re-generation of the Solution</span>
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="w">    </span><span class="n">skipVerification</span><span class="p">,</span><span class="w">      </span><span class="c1">// bool — skip hash verification (debug only)</span>
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="w">    </span><span class="p">[</span><span class="k">this</span><span class="p">]</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">onDone</span><span class="p">();</span><span class="w"> </span><span class="p">}</span><span class="w">   </span><span class="c1">// callback when run finishes</span>
-<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="p">);</span>
-<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>
-<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="c1">// Query state</span>
-<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">isRunning</span><span class="p">();</span>
-<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">getUutState</span><span class="p">(</span><span class="n">uutIndex</span><span class="p">);</span><span class="w">  </span><span class="c1">// returns Frasy::UutState enum</span>
-<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">getMap</span><span class="p">();</span><span class="w">               </span><span class="c1">// returns {ibs, uuts, teams}</span>
-<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">getSolution</span><span class="p">();</span><span class="w">          </span><span class="c1">// the current Solution model</span>
-<a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a>
-<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a><span class="c1">// Inject custom Lua functions</span>
-<a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">setLoadUserFunctions</span><span class="p">([](</span><span class="n">sol</span><span class="o">::</span><span class="n">state_view</span><span class="w"> </span><span class="n">lua</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a><span class="w">    </span><span class="n">lua</span><span class="p">[</span><span class="s">"MyFunc"</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[]()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="mi">42</span><span class="p">;</span><span class="w"> </span><span class="p">};</span>
-<a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a><span class="p">});</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1">// Load a product's Lua files</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">loadUserFiles</span><span class="p">(</span><span class="n">environmentPath</span><span class="p">,</span><span class="w"> </span><span class="n">testsDir</span><span class="p">);</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="c1">// Start a test run</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">runSolution</span><span class="p">(</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">    </span><span class="n">operatorName</span><span class="p">,</span><span class="w">          </span><span class="c1">// std::string</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">    </span><span class="n">serialNumbers</span><span class="p">,</span><span class="w">         </span><span class="c1">// std::vector&lt;std::string&gt; — one per UUT</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">    </span><span class="n">regenerate</span><span class="p">,</span><span class="w">            </span><span class="c1">// bool — force re-generation of the Solution</span>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="w">    </span><span class="n">skipVerification</span><span class="p">,</span><span class="w">      </span><span class="c1">// bool — skip hash verification (debug only)</span>
+<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="w">    </span><span class="p">[</span><span class="k">this</span><span class="p">]</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">onDone</span><span class="p">();</span><span class="w"> </span><span class="p">}</span><span class="w">   </span><span class="c1">// callback when run finishes</span>
+<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="p">);</span>
+<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>
+<a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a><span class="c1">// Query state</span>
+<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">isRunning</span><span class="p">();</span>
+<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">getUutState</span><span class="p">(</span><span class="n">uutIndex</span><span class="p">);</span><span class="w">  </span><span class="c1">// returns Frasy::UutState enum</span>
+<a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">getMap</span><span class="p">();</span><span class="w">               </span><span class="c1">// returns {ibs, uuts, teams}</span>
+<a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">getSolution</span><span class="p">();</span><span class="w">          </span><span class="c1">// the current Solution model</span>
+<a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a>
+<a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a><span class="c1">// Inject custom Lua functions</span>
+<a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">setLoadUserFunctions</span><span class="p">([](</span><span class="n">sol</span><span class="o">::</span><span class="n">state_view</span><span class="w"> </span><span class="n">lua</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-4-21" name="__codelineno-4-21" href="#__codelineno-4-21"></a><span class="w">    </span><span class="n">lua</span><span class="p">[</span><span class="s">"MyFunc"</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[]()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="mi">42</span><span class="p">;</span><span class="w"> </span><span class="p">};</span>
+<a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a><span class="p">});</span>
 </code></pre></div>
 <hr />
 <h2 id="uut-state-and-status-icons">UUT State and Status Icons<a class="headerlink" href="#uut-state-and-status-icons" title="Permanent link">&para;</a></h2>
@@ -2392,58 +2448,58 @@ operations:</p>
 </tbody>
 </table>
 <p>Render them with <code>ImGui::Image</code> or <code>ImGui::ImageButton</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kt">void</span><span class="w"> </span><span class="nf">MyMainApplicationLayer::renderUutIcon</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">uut</span><span class="p">)</span><span class="w"> </span><span class="k">const</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="p">{</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">    </span><span class="kt">uint64_t</span><span class="w"> </span><span class="n">texture</span><span class="p">;</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">    </span><span class="k">switch</span><span class="w"> </span><span class="p">(</span><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">getUutState</span><span class="p">(</span><span class="n">uut</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">        </span><span class="k">case</span><span class="w"> </span><span class="no">Frasy</span><span class="o">::</span><span class="no">UutState</span><span class="o">::</span><span class="no">Idle</span><span class="p">:</span><span class="w">     </span><span class="n">texture</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_idle</span><span class="o">-&gt;</span><span class="n">getRenderId</span><span class="p">();</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">        </span><span class="k">case</span><span class="w"> </span><span class="no">Frasy</span><span class="o">::</span><span class="no">UutState</span><span class="o">::</span><span class="no">Running</span><span class="p">:</span><span class="w">  </span><span class="n">texture</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_testing</span><span class="o">-&gt;</span><span class="n">getRenderId</span><span class="p">();</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">        </span><span class="k">case</span><span class="w"> </span><span class="no">Frasy</span><span class="o">::</span><span class="no">UutState</span><span class="o">::</span><span class="no">Passed</span><span class="p">:</span><span class="w">   </span><span class="n">texture</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_pass</span><span class="o">-&gt;</span><span class="n">getRenderId</span><span class="p">();</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">        </span><span class="k">case</span><span class="w"> </span><span class="no">Frasy</span><span class="o">::</span><span class="no">UutState</span><span class="o">::</span><span class="no">Failed</span><span class="p">:</span><span class="w">   </span><span class="n">texture</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_fail</span><span class="o">-&gt;</span><span class="n">getRenderId</span><span class="p">();</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="w">        </span><span class="k">case</span><span class="w"> </span><span class="no">Frasy</span><span class="o">::</span><span class="no">UutState</span><span class="o">::</span><span class="no">Error</span><span class="p">:</span><span class="w">    </span><span class="n">texture</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_error</span><span class="o">-&gt;</span><span class="n">getRenderId</span><span class="p">();</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
-<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="w">        </span><span class="k">case</span><span class="w"> </span><span class="no">Frasy</span><span class="o">::</span><span class="no">UutState</span><span class="o">::</span><span class="no">Disabled</span><span class="p">:</span><span class="w"> </span><span class="n">texture</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_disabled</span><span class="o">-&gt;</span><span class="n">getRenderId</span><span class="p">();</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
-<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="w">        </span><span class="k">case</span><span class="w"> </span><span class="no">Frasy</span><span class="o">::</span><span class="no">UutState</span><span class="o">::</span><span class="no">Waiting</span><span class="p">:</span><span class="w">  </span><span class="n">texture</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_waiting</span><span class="o">-&gt;</span><span class="n">getRenderId</span><span class="p">();</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
-<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a><span class="w">    </span><span class="p">}</span>
-<a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a><span class="w">    </span><span class="n">ImGui</span><span class="o">::</span><span class="n">Image</span><span class="p">(</span><span class="k">reinterpret_cast</span><span class="o">&lt;</span><span class="kt">void</span><span class="o">*&gt;</span><span class="p">(</span><span class="n">texture</span><span class="p">),</span><span class="w"> </span><span class="n">ImVec2</span><span class="p">{</span><span class="mf">100.0f</span><span class="p">,</span><span class="w"> </span><span class="mf">100.0f</span><span class="p">});</span>
-<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kt">void</span><span class="w"> </span><span class="nf">MyMainApplicationLayer::renderUutIcon</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="w"> </span><span class="n">uut</span><span class="p">)</span><span class="w"> </span><span class="k">const</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="p">{</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">    </span><span class="kt">uint64_t</span><span class="w"> </span><span class="n">texture</span><span class="p">;</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">    </span><span class="k">switch</span><span class="w"> </span><span class="p">(</span><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">getUutState</span><span class="p">(</span><span class="n">uut</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">        </span><span class="k">case</span><span class="w"> </span><span class="no">Frasy</span><span class="o">::</span><span class="no">UutState</span><span class="o">::</span><span class="no">Idle</span><span class="p">:</span><span class="w">     </span><span class="n">texture</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_idle</span><span class="o">-&gt;</span><span class="n">getRenderId</span><span class="p">();</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">        </span><span class="k">case</span><span class="w"> </span><span class="no">Frasy</span><span class="o">::</span><span class="no">UutState</span><span class="o">::</span><span class="no">Running</span><span class="p">:</span><span class="w">  </span><span class="n">texture</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_testing</span><span class="o">-&gt;</span><span class="n">getRenderId</span><span class="p">();</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">        </span><span class="k">case</span><span class="w"> </span><span class="no">Frasy</span><span class="o">::</span><span class="no">UutState</span><span class="o">::</span><span class="no">Passed</span><span class="p">:</span><span class="w">   </span><span class="n">texture</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_pass</span><span class="o">-&gt;</span><span class="n">getRenderId</span><span class="p">();</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="w">        </span><span class="k">case</span><span class="w"> </span><span class="no">Frasy</span><span class="o">::</span><span class="no">UutState</span><span class="o">::</span><span class="no">Failed</span><span class="p">:</span><span class="w">   </span><span class="n">texture</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_fail</span><span class="o">-&gt;</span><span class="n">getRenderId</span><span class="p">();</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="w">        </span><span class="k">case</span><span class="w"> </span><span class="no">Frasy</span><span class="o">::</span><span class="no">UutState</span><span class="o">::</span><span class="no">Error</span><span class="p">:</span><span class="w">    </span><span class="n">texture</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_error</span><span class="o">-&gt;</span><span class="n">getRenderId</span><span class="p">();</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="w">        </span><span class="k">case</span><span class="w"> </span><span class="no">Frasy</span><span class="o">::</span><span class="no">UutState</span><span class="o">::</span><span class="no">Disabled</span><span class="p">:</span><span class="w"> </span><span class="n">texture</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_disabled</span><span class="o">-&gt;</span><span class="n">getRenderId</span><span class="p">();</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="w">        </span><span class="k">case</span><span class="w"> </span><span class="no">Frasy</span><span class="o">::</span><span class="no">UutState</span><span class="o">::</span><span class="no">Waiting</span><span class="p">:</span><span class="w">  </span><span class="n">texture</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">m_waiting</span><span class="o">-&gt;</span><span class="n">getRenderId</span><span class="p">();</span><span class="w"> </span><span class="k">break</span><span class="p">;</span>
+<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a><span class="w">    </span><span class="n">ImGui</span><span class="o">::</span><span class="n">Image</span><span class="p">(</span><span class="k">reinterpret_cast</span><span class="o">&lt;</span><span class="kt">void</span><span class="o">*&gt;</span><span class="p">(</span><span class="n">texture</span><span class="p">),</span><span class="w"> </span><span class="n">ImVec2</span><span class="p">{</span><span class="mf">100.0f</span><span class="p">,</span><span class="w"> </span><span class="mf">100.0f</span><span class="p">});</span>
+<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a><span class="p">}</span>
 </code></pre></div>
 <hr />
 <h2 id="showing-built-in-panels-programmatically">Showing Built-In Panels Programmatically<a class="headerlink" href="#showing-built-in-panels-programmatically" title="Permanent link">&para;</a></h2>
 <p>You can open any built-in panel from code (e.g., after a test fails, auto-open the result
 viewer):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">makeLogWindowVisible</span><span class="p">();</span><span class="w">         </span><span class="c1">// Log Window (F2)</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">makeDeviceViewerVisible</span><span class="p">();</span><span class="w">      </span><span class="c1">// Device Viewer (F3)</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">makeResultViewerVisible</span><span class="p">();</span><span class="w">      </span><span class="c1">// Result Viewer (F4)</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">makeResultAnalyzerVisible</span><span class="p">();</span><span class="w">    </span><span class="c1">// Result Analyzer (F5)</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">makeTestViewerVisible</span><span class="p">();</span><span class="w">        </span><span class="c1">// Test Viewer (F6)</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">makeCanOpenViewerVisible</span><span class="p">();</span><span class="w">     </span><span class="c1">// CANopen Viewer (F7)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">makeLogWindowVisible</span><span class="p">();</span><span class="w">         </span><span class="c1">// Log Window (F2)</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">makeDeviceViewerVisible</span><span class="p">();</span><span class="w">      </span><span class="c1">// Device Viewer (F3)</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">makeResultViewerVisible</span><span class="p">();</span><span class="w">      </span><span class="c1">// Result Viewer (F4)</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="n">makeResultAnalyzerVisible</span><span class="p">();</span><span class="w">    </span><span class="c1">// Result Analyzer (F5)</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="n">makeTestViewerVisible</span><span class="p">();</span><span class="w">        </span><span class="c1">// Test Viewer (F6)</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="n">makeCanOpenViewerVisible</span><span class="p">();</span><span class="w">     </span><span class="c1">// CANopen Viewer (F7)</span>
 </code></pre></div>
 <p>A common pattern is to auto-open the result viewer when a test run fails:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kt">void</span><span class="w"> </span><span class="nf">MyMainApplicationLayer::onDone</span><span class="p">()</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="p">{</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">uut</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">getMap</span><span class="p">().</span><span class="n">uuts</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">        </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">getUutState</span><span class="p">(</span><span class="n">uut</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">Frasy</span><span class="o">::</span><span class="n">UutState</span><span class="o">::</span><span class="n">Failed</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">            </span><span class="n">makeResultViewerVisible</span><span class="p">();</span>
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">            </span><span class="k">break</span><span class="p">;</span>
-<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">        </span><span class="p">}</span>
-<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">    </span><span class="p">}</span>
-<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kt">void</span><span class="w"> </span><span class="nf">MyMainApplicationLayer::onDone</span><span class="p">()</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="p">{</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="o">&amp;</span><span class="w"> </span><span class="n">uut</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">getMap</span><span class="p">().</span><span class="n">uuts</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">        </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">m_orchestrator</span><span class="p">.</span><span class="n">getUutState</span><span class="p">(</span><span class="n">uut</span><span class="p">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">Frasy</span><span class="o">::</span><span class="n">UutState</span><span class="o">::</span><span class="n">Failed</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">            </span><span class="n">makeResultViewerVisible</span><span class="p">();</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">            </span><span class="k">break</span><span class="p">;</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="w">        </span><span class="p">}</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="p">}</span>
 </code></pre></div>
 <hr />
 <h2 id="handling-hotkeys">Handling Hotkeys<a class="headerlink" href="#handling-hotkeys" title="Permanent link">&para;</a></h2>
 <p>The framework handles F2–F8 for panel toggling. You can add custom hotkeys in your
 <code>onUpdate()</code> override:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kt">void</span><span class="w"> </span><span class="nf">MyMainApplicationLayer::onUpdate</span><span class="p">(</span><span class="n">Brigerad</span><span class="o">::</span><span class="n">Timestep</span><span class="w"> </span><span class="n">ts</span><span class="p">)</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="p">{</span>
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">    </span><span class="n">MainApplicationLayer</span><span class="o">::</span><span class="n">onUpdate</span><span class="p">(</span><span class="n">ts</span><span class="p">);</span><span class="w">  </span><span class="c1">// Always call the base!</span>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">Brigerad</span><span class="o">::</span><span class="n">Input</span><span class="o">::</span><span class="n">isKeyPressed</span><span class="p">(</span><span class="n">Brigerad</span><span class="o">::</span><span class="n">KeyCode</span><span class="o">::</span><span class="n">F9</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">        </span><span class="n">loadProducts</span><span class="p">();</span><span class="w">  </span><span class="c1">// Reload product list</span>
-<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="w">    </span><span class="p">}</span>
-<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">Brigerad</span><span class="o">::</span><span class="n">Input</span><span class="o">::</span><span class="n">isKeyPressed</span><span class="p">(</span><span class="n">Brigerad</span><span class="o">::</span><span class="n">KeyCode</span><span class="o">::</span><span class="n">F10</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="w">        </span><span class="n">m_skipVerification</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">!</span><span class="n">m_skipVerification</span><span class="p">;</span><span class="w">  </span><span class="c1">// Toggle debug mode</span>
-<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="w">    </span><span class="p">}</span>
-<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kt">void</span><span class="w"> </span><span class="nf">MyMainApplicationLayer::onUpdate</span><span class="p">(</span><span class="n">Brigerad</span><span class="o">::</span><span class="n">Timestep</span><span class="w"> </span><span class="n">ts</span><span class="p">)</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="p">{</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">    </span><span class="n">MainApplicationLayer</span><span class="o">::</span><span class="n">onUpdate</span><span class="p">(</span><span class="n">ts</span><span class="p">);</span><span class="w">  </span><span class="c1">// Always call the base!</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">Brigerad</span><span class="o">::</span><span class="n">Input</span><span class="o">::</span><span class="n">isKeyPressed</span><span class="p">(</span><span class="n">Brigerad</span><span class="o">::</span><span class="n">KeyCode</span><span class="o">::</span><span class="n">F9</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="w">        </span><span class="n">loadProducts</span><span class="p">();</span><span class="w">  </span><span class="c1">// Reload product list</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">Brigerad</span><span class="o">::</span><span class="n">Input</span><span class="o">::</span><span class="n">isKeyPressed</span><span class="p">(</span><span class="n">Brigerad</span><span class="o">::</span><span class="n">KeyCode</span><span class="o">::</span><span class="n">F10</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="w">        </span><span class="n">m_skipVerification</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">!</span><span class="n">m_skipVerification</span><span class="p">;</span><span class="w">  </span><span class="c1">// Toggle debug mode</span>
+<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="p">}</span>
 </code></pre></div>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
@@ -2460,25 +2516,25 @@ default for production use. During development, unlocking lets you rearrange pan
 <h2 id="lifecycle-hooks">Lifecycle Hooks<a class="headerlink" href="#lifecycle-hooks" title="Permanent link">&para;</a></h2>
 <p>If you need to perform setup when the layer attaches (e.g., loading products, setting default
 field values), override <code>onAttach()</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kt">void</span><span class="w"> </span><span class="nf">MyMainApplicationLayer::onAttach</span><span class="p">()</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="p">{</span>
-<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">    </span><span class="n">MainApplicationLayer</span><span class="o">::</span><span class="n">onAttach</span><span class="p">();</span><span class="w">  </span><span class="c1">// Always call the base!</span>
-<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>
-<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">    </span><span class="n">loadProducts</span><span class="p">();</span>
-<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>
-<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="w">    </span><span class="c1">// Pre-fill operator name for development</span>
-<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">ranges</span><span class="o">::</span><span class="n">copy</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string_view</span><span class="p">(</span><span class="s">"Dev</span><span class="se">\0</span><span class="s">"</span><span class="p">),</span><span class="w"> </span><span class="n">m_operatorName</span><span class="p">.</span><span class="n">begin</span><span class="p">());</span>
-<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kt">void</span><span class="w"> </span><span class="nf">MyMainApplicationLayer::onAttach</span><span class="p">()</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="p">{</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="w">    </span><span class="n">MainApplicationLayer</span><span class="o">::</span><span class="n">onAttach</span><span class="p">();</span><span class="w">  </span><span class="c1">// Always call the base!</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="w">    </span><span class="n">loadProducts</span><span class="p">();</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="w">    </span><span class="c1">// Pre-fill operator name for development</span>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">ranges</span><span class="o">::</span><span class="n">copy</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string_view</span><span class="p">(</span><span class="s">"Dev</span><span class="se">\0</span><span class="s">"</span><span class="p">),</span><span class="w"> </span><span class="n">m_operatorName</span><span class="p">.</span><span class="n">begin</span><span class="p">());</span>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="p">}</span>
 </code></pre></div>
 <p>If you need to clean up resources when the layer is removed (e.g., stopping background threads,
 releasing hardware handles), override <code>onDetach()</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kt">void</span><span class="w"> </span><span class="nf">MyMainApplicationLayer::onDetach</span><span class="p">()</span>
-<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="p">{</span>
-<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="w">    </span><span class="c1">// Clean up your resources first</span>
-<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="w">    </span><span class="n">m_canOpen</span><span class="p">.</span><span class="n">stop</span><span class="p">();</span>
-<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>
-<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="w">    </span><span class="n">MainApplicationLayer</span><span class="o">::</span><span class="n">onDetach</span><span class="p">();</span><span class="w">  </span><span class="c1">// Then call the base</span>
-<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kt">void</span><span class="w"> </span><span class="nf">MyMainApplicationLayer::onDetach</span><span class="p">()</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="p">{</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="w">    </span><span class="c1">// Clean up your resources first</span>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="w">    </span><span class="n">m_canOpen</span><span class="p">.</span><span class="n">stop</span><span class="p">();</span>
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="w">    </span><span class="n">MainApplicationLayer</span><span class="o">::</span><span class="n">onDetach</span><span class="p">();</span><span class="w">  </span><span class="c1">// Then call the base</span>
+<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="p">}</span>
 </code></pre></div>
 <hr />
 <h2 id="tips">Tips<a class="headerlink" href="#tips" title="Permanent link">&para;</a></h2>

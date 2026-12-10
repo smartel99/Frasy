@@ -2432,7 +2432,7 @@
         class Interpreter {
             +static Get() Interpreter
             +getConfig() json
-            +saveConfig()
+            +saveConfig() bool
             #m_config json
         }
         class MainApplicationLayer {
@@ -2441,6 +2441,8 @@
             +onUpdate(Timestep)
             #renderControlRoom()*
             #appendToMainTabBar()*
+            #isAdminMode() bool
+            #requestAdminMode(onUnlock)
             #m_orchestrator Orchestrator
             #m_canOpen CanOpen
         }
@@ -2606,7 +2608,8 @@
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="p">}</span>
 </code></pre></div>
 <h3 id="appendtomaintabbar"><code>appendToMainTabBar()</code><a class="headerlink" href="#appendtomaintabbar" title="Permanent link">&para;</a></h3>
-<p>Add custom items to the top menu bar alongside the built-in View and Help menus.</p>
+<p>Add custom items to the top menu bar, between the built-in View and Admin menus. <code>isAdminMode()</code> and
+<code>requestAdminMode()</code> keep setup features behind the <a href="../../panels/#admin-mode">admin mode</a>.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kt">void</span><span class="w"> </span><span class="nf">MyMainApplicationLayer::appendToMainTabBar</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
 <a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">ImGui</span><span class="o">::</span><span class="n">BeginMenu</span><span class="p">(</span><span class="s">"Custom"</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
 <a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">        </span><span class="c1">// ...</span>

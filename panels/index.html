@@ -1599,6 +1599,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Panels
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -1615,6 +1633,36 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#admin-mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Admin Mode
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -1844,6 +1892,25 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#admin-mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Admin Mode
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -1910,6 +1977,17 @@
 </tr>
 </tbody>
 </table>
+<h2 id="admin-mode">Admin Mode<a class="headerlink" href="#admin-mode" title="Permanent link">&para;</a></h2>
+<p>Setup features are kept from operators behind an admin mode, unlocked with a password from the <strong>Admin</strong> menu. It is
+a hurdle, not security. The menu reads <strong>Admin (unlocked)</strong> while it's on, which lasts until <strong>Lock admin mode</strong> or
+the application closes.</p>
+<ul>
+<li>The default password is <code>frasy</code>. Change it from <strong>Admin → Change password...</strong> while unlocked; its hash is saved in
+  <a href="../developer-guide/configuration/#admin_password_hash"><code>config.json</code></a>.</li>
+<li>Products can put their own features behind it (see
+  <a href="../developer-guide/customizing-the-ui/#admin-mode">Customizing the UI</a>). In the demo, F10 (skip hash
+  verification) asks for the password while locked, and turns off when admin mode is locked.</li>
+</ul>
 
 
 
