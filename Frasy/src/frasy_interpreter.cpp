@@ -22,7 +22,8 @@
 
 namespace Frasy {
 namespace {
-constexpr auto configFilepath = "config.json";
+constexpr auto configFilepath     = "config.json";
+constexpr auto configTempFilepath = "config.json.tmp";
 }
 
 nlohmann::json Interpreter::loadConfig()
@@ -48,22 +49,42 @@ nlohmann::json Interpreter::loadConfig()
     return json;
 }
 
-void Interpreter::saveConfig() const
+bool Interpreter::saveConfig() const
 {
-    if (std::filesystem::exists(configFilepath)) { std::filesystem::remove(configFilepath); }
     try {
-        std::ofstream ofs(configFilepath, std::ios::out | std::ios::binary | std::ios::trunc);
+        // Written aside then renamed over the config, which a failed write leaves as it was.
+        std::ofstream ofs(configTempFilepath, std::ios::out | std::ios::binary | std::ios::trunc);
         try {
             ofs << std::setw(4) << m_config << std::endl;
         }
         catch (const std::exception& e) {
             BR_APP_ERROR("Failed to write config to file. Reason: {}", e.what());
+            ofs.close();
+            std::error_code ignored;
+            std::filesystem::remove(configTempFilepath, ignored);
+            return false;
         }
         ofs.close();
+        if (!ofs) {
+            BR_APP_ERROR("Failed to write config to file.");
+            std::error_code ignored;
+            std::filesystem::remove(configTempFilepath, ignored);
+            return false;
+        }
+        std::error_code error;
+        std::filesystem::rename(configTempFilepath, configFilepath, error);
+        if (error) {
+            BR_APP_ERROR("Failed to replace the config file. Reason: {}", error.message());
+            std::error_code ignored;
+            std::filesystem::remove(configTempFilepath, ignored);
+            return false;
+        }
     }
     catch (const std::exception& e) {
         BR_APP_ERROR("Failure during IO operation on config file. Reason: {}", e.what());
+        return false;
     }
+    return true;
 }
 
 void Interpreter::setProductProvider(std::unique_ptr<Headless::ProductProvider> provider)

@@ -15,6 +15,7 @@
 
 /*****************************************************************************/
 /* Includes */
+#    include "admin_menu.h"
 #    include "can_open_viewer.h"
 #    include "device_viewer.h"
 #    include "impedance_analyzer.h"
@@ -30,6 +31,9 @@
 #    include <Brigerad.h>
 #    include <Brigerad/Renderer/Texture.h>
 
+#    include <functional>
+#    include <memory>
+#    include <optional>
 #    include <vector>
 
 
@@ -84,6 +88,15 @@ protected:
     /// Get references to the orchestrator and CanOpen (for MCP layer integration).
     [[nodiscard]] Lua::Orchestrator& getOrchestrator() { return m_orchestrator; }
     [[nodiscard]] CanOpen::CanOpen&  getCanOpen() { return m_canOpen; }
+
+    /// True while admin mode is unlocked, to gate setup features (test selection, debug options). UI thread only.
+    [[nodiscard]] bool isAdminMode() const { return m_adminMode && m_adminMode->IsUnlocked(); }
+    /**
+     * Asks for the admin password unless unlocked, then calls @p onUnlock on the UI thread, outside any window, from
+     * this frame's or the next frame's render. A cancelled prompt drops it; a second request replaces it. UI thread only,
+     * after onAttach().
+     */
+    void requestAdminMode(std::function<void()> onUnlock = {});
 
     void renderAbout();
     void renderProfiler();
@@ -141,6 +154,8 @@ private:
     void                          PresetControlRoomOptions();
     void                          handleResultAnalyserPopup();
     bool                          m_wasRunning = false;
+    std::optional<AdminMode>      m_adminMode;
+    std::unique_ptr<AdminMenu>    m_adminMenu;
 
     void DumpProfileEvents();
 };

@@ -42,7 +42,8 @@ namespace Frasy
         nlohmann::json& getConfig() { return m_config; }
         const nlohmann::json& getConfig() const { return m_config; }
 
-        void saveConfig() const;
+        /// False if it couldn't be written (logged).
+        bool saveConfig() const;
 
         void setProductProvider(std::unique_ptr<Headless::ProductProvider> provider);
         Headless::ProductProvider* getProductProvider();

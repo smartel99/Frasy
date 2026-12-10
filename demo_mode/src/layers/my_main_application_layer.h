@@ -89,6 +89,7 @@ private:
     std::vector<std::string>                            m_serials {};
 
     bool                     m_skipVerification = false;
+    bool                     m_f10Held          = false;    //!< To toggle once per press.
     std::string              m_activeProduct;
     std::vector<ProductInfo> m_products;
 

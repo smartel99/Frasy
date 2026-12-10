@@ -35,7 +35,16 @@ void MyMainApplicationLayer::onUpdate(Brigerad::Timestep ts)
 {
     MainApplicationLayer::onUpdate(ts);
     if (Brigerad::Input::isKeyPressed(Brigerad::KeyCode::F9)) { loadProducts(); }
-    if (Brigerad::Input::isKeyPressed(Brigerad::KeyCode::F10)) { m_skipVerification = !m_skipVerification; }
+    // Skipping verification is an admin feature: F10 asks for the password while locked, and it turns off once locked.
+    const bool f10 = Brigerad::Input::isKeyPressed(Brigerad::KeyCode::F10);
+    if (f10 && !m_f10Held) {
+        if (isAdminMode()) { m_skipVerification = !m_skipVerification; }
+        else {
+            requestAdminMode([this] { m_skipVerification = true; });
+        }
+    }
+    m_f10Held = f10;
+    if (!isAdminMode()) { m_skipVerification = false; }
 }
 
 void MyMainApplicationLayer::renderControlRoom()

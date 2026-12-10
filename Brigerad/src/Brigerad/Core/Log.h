@@ -11,13 +11,16 @@
 #include <unordered_map>
 #include <vector>
 
-namespace Brigerad
-{
-class BRIGERAD_API Log
-{
+namespace Brigerad {
+class BRIGERAD_API Log {
 public:
     using Logger = std::shared_ptr<spdlog::logger>;
 
+    /**
+     * Adds the console sink (unless @p silent) and the rotating file sink logs/frasy/log.json to every logger, those
+     * created before included. Called again, it replaces only the sinks of the previous call: those added with
+     * AddSink() stay. Not thread-safe against itself.
+     */
     static void Init(bool useStderr = false, bool silent = false);
 
     static Logger GetCoreLogger() { return GetLogger(s_coreLoggerName); }
@@ -33,8 +36,7 @@ public:
 
         auto logger = std::make_shared<spdlog::logger>(name, s_sinks);
         logger->set_level(s_defaultLevel);    // fully set up before anyone can see it
-        while (true)
-        {
+        while (true) {
             auto next = std::make_shared<LoggerMap>(*current);
             next->emplace(name, logger);
             if (s_loggers.compare_exchange_weak(current, std::move(next), std::memory_order_acq_rel)) { return logger; }
@@ -58,23 +60,26 @@ public:
 
     static spdlog::source_loc FormatSourceLocation(const std::source_location& loc);
 
-    static constexpr const char* s_coreLoggerName   = "BRIGERAD";
-    static constexpr const char* s_clientLoggerName = "APP";
-    static constexpr const char* s_luaLoggerName    = "LUA";
+    static constexpr const char*               s_coreLoggerName   = "BRIGERAD";
+    static constexpr const char*               s_clientLoggerName = "APP";
+    static constexpr const char*               s_luaLoggerName    = "LUA";
     static constexpr spdlog::level::level_enum s_defaultLevel     = spdlog::level::info;
 
 private:
-    static inline std::shared_ptr<spdlog::sinks::dist_sink_mt>                     s_sinks   = nullptr;
-    static inline std::atomic<std::shared_ptr<const LoggerMap>>                    s_loggers {std::make_shared<const LoggerMap>()};
+    /// Shared by every logger; empty until Init(), so logging before it is dropped instead of crashing.
+    static inline const std::shared_ptr<spdlog::sinks::dist_sink_mt> s_sinks =
+      std::make_shared<spdlog::sinks::dist_sink_mt>();
+    /// The sinks Init() added, so that calling it again replaces only those.
+    static inline std::vector<spdlog::sink_ptr>                 s_initSinks;
+    static inline std::atomic<std::shared_ptr<const LoggerMap>> s_loggers {std::make_shared<const LoggerMap>()};
 
     static spdlog::file_event_handlers s_eventHandlers;
-
 };
 
 }    // namespace Brigerad
 
-#define BR_LOG(logger, level, msg, ...)      \
-    ::Brigerad::Log::GetLogger(logger)->log( \
+#define BR_LOG(logger, level, msg, ...)                                                                                \
+    ::Brigerad::Log::GetLogger(logger)->log(                                                                           \
       ::Brigerad::Log::FormatSourceLocation(std::source_location::current()), level, msg __VA_OPT__(, ) __VA_ARGS__)
 
 #define BR_LOG_TRACE(logger, ...)    BR_LOG(logger, ::spdlog::level::trace, __VA_ARGS__)

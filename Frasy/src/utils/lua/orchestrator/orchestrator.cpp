@@ -674,12 +674,14 @@ bool Orchestrator::runStageVerify(sol::state_view team)
                     if (leader == uut) { teams[leader] = Team(teamPlayers.size()); }
                 }
             }
-            std::vector<std::jthread>   threads;
+            // Declared before threads so they outlive the joins if spawning throws.
             std::mutex                  mutex;
             std::map<std::size_t, bool> results;
+            std::vector<std::jthread>   threads;
+            threads.reserve(devices.size());
             for (auto& uut : devices) {
                 if (m_uutStates[uut] == UutState::Disabled) { continue; }
-                threads.emplace_back(Brigerad::MakeThread([&, uut, team] {
+                threads.emplace_back(Brigerad::MakeThread([&, uut] {
                     sol::state lua;
                     if (!initLua(sol::state_view(lua), uut, Stage::validation)) { return; }
                     loadEnvironment(sol::state_view(lua), m_environment);
@@ -696,7 +698,7 @@ bool Orchestrator::runStageVerify(sol::state_view team)
                     auto rls = load_solution(solutionFile);
                     if (!rls.valid()) {
                         sol::error err = rls;
-                        lua["Log"]["e"](err.what());
+                        lua["Log"]["E"](err.what());
                         std::lock_guard lock {mutex};
                         results[uut] = false;
                         return;
@@ -707,7 +709,7 @@ bool Orchestrator::runStageVerify(sol::state_view team)
                     auto rv = verify();
                     if (!rv.valid()) {
                         sol::error err = rv;
-                        lua["Log"]["e"](err.what());
+                        lua["Log"]["E"](err.what());
                         std::lock_guard lock {mutex};
                         results[uut] = false;
                         return;
@@ -783,7 +785,7 @@ void Orchestrator::runStageExecute(sol::state_view team, const std::vector<std::
                 std::vector<std::jthread> threads;
                 threads.reserve(devices.size());
                 for (auto& uut : devices) {
-                    threads.emplace_back(Brigerad::MakeThread([&, uut, team] {
+                    threads.emplace_back(Brigerad::MakeThread([&, uut] {
                         if (!Brigerad::SetThreadName(Brigerad::GetCurrentThread(), std::format("UUT {}", uut))) {
                             BR_LOG_ERROR(s_tag, "Unable to set thread name");
                         }
@@ -814,6 +816,7 @@ void Orchestrator::runStageExecute(sol::state_view team, const std::vector<std::
                             sol::error err = result;
                             lua["Log"]["E"](err.what());
                         }
+                        std::lock_guard lock {mutex};
                         results[uut] = result.valid();
                     }));
                 }
@@ -847,9 +850,9 @@ void Orchestrator::runStageExecute(sol::state_view team, const std::vector<std::
                             auto result = run(is);
                             if (!result.valid()) {
                                 sol::error err = result;
-                                BR_LUA_ERROR(err.what());
-                                lua["Log"]["e"](err.what());
+                                lua["Log"]["E"](err.what());
                             }
+                            std::lock_guard lock {mutex};
                             results[uut] = result.valid();
                         }));
                         if (!m_parallel) {
@@ -896,6 +899,7 @@ void Orchestrator::runStageExecute(sol::state_view team, const std::vector<std::
                                   "That's a tough one...");    // TODO find why sol::error throw an exception
                             }
                         }
+                        std::lock_guard lock {mutex};
                         results[uut] = result.valid();
                     }));
                 }
