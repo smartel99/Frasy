@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 #include <spdlog/sinks/ostream_sink.h>
 
+#include <charconv>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -17,7 +18,9 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
 
+#include <Windows.h>
 #include <process.h>
 
 using Brigerad::Log;
@@ -54,6 +57,21 @@ std::size_t Count(const std::string& text, std::string_view what)
         ++count;
     }
     return count;
+}
+
+/// True if the process that named @p directory "<pid>_<test>" still runs, or if it can't be told.
+bool OwnerIsRunning(const std::filesystem::path& directory)
+{
+    const std::string name = directory.filename().string();
+    unsigned long     pid  = 0;
+    const auto [end, error] = std::from_chars(name.data(), name.data() + name.size(), pid);
+    if (error != std::errc {} || end == name.data() + name.size() || *end != '_') { return true; }
+
+    const HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (process == nullptr) { return GetLastError() == ERROR_ACCESS_DENIED; }
+    const bool running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+    CloseHandle(process);
+    return running;
 }
 
 std::string ReadFile(const std::filesystem::path& path)
@@ -141,10 +159,11 @@ protected:
         const auto* test = ::testing::UnitTest::GetInstance()->current_test_info();
         const auto  root = std::filesystem::temp_directory_path() / "frasy_log_tests";
         m_directory      = root / std::format("{}_{}", _getpid(), test->name());
-        // Left by earlier processes, whose files were still open at TearDown(); those still running stay.
+        // Left by earlier processes, whose files were still open at TearDown(). Not those of running ones: the tests
+        // run in parallel, and their files are closed at times.
         std::error_code ignored;
         for (const auto& entry : std::filesystem::directory_iterator(root, ignored)) {
-            std::filesystem::remove_all(entry.path(), ignored);
+            if (!OwnerIsRunning(entry.path())) { std::filesystem::remove_all(entry.path(), ignored); }
         }
         std::filesystem::remove_all(m_directory);
         std::filesystem::create_directories(m_directory);
