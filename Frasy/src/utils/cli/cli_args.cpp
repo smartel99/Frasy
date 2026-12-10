@@ -44,7 +44,8 @@ void printUsage(const char* programName)
               << "  --output-format <fmt>   Output format: human or json (default: human)\n"
               << "  --output-dir <path>     Output directory for reports (default: logs)\n"
               << "  --skip-verification     Skip hash verification stage\n"
-              << "  --verbose               Show logs on stderr (headless/MCP mode only)\n"
+              << "  --verbose               Show logs on the console (on stderr in headless/MCP mode).\n"
+              << "                          In GUI mode, also keeps the console window open\n"
               << "  --popup-timeout <secs>  Auto-cancel popups after N seconds (default: 0 = no timeout)\n"
               << "  --help                  Show this help message and exit\n"
               << "\n"
@@ -252,8 +253,6 @@ CliArgs CliArgs::parse(int argc, char** argv)
 }
 
 const CliArgs& CliArgs::get()
-{
-    return s_instance;
-}
+{ return s_instance; }
 
 }    // namespace Frasy

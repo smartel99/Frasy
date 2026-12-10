@@ -41,7 +41,7 @@ frasy.exe --headless --product MyProduct --operator "John" --serial SN001 --seri
 | `--output-dir <path>` | Output directory for reports | `logs` |
 | `--skip-verification` | Skip hash verification stage | false |
 | `--popup-timeout <secs>` | Auto-cancel popups after N seconds (0 = wait forever) | `0` |
-| `--verbose` | Show logs on stderr | false |
+| `--verbose` | Show logs on stderr. In GUI mode, show them on the console and keep its window open | false |
 | `--help` | Show usage and exit | — |
 
 !!! note
@@ -240,9 +240,12 @@ With `--mcp-port <port>`, the GUI process hosts a [MCP Streamable HTTP](https://
 # Start the GUI with MCP server on port 8080
 frasy.exe --mcp-port 8080
 
-# Auto-select an available port (printed to log)
+# Auto-select an available port
 frasy.exe --mcp-port 0
 ```
+
+The selected port is logged ("MCP HTTP server bound to auto-selected port N"): read it in the Log
+Window or `logs/frasy/log.json`, or add `--verbose` to also get it on the console.
 
 The MCP server shares the GUI's orchestrator and CanOpen instances. When an agent starts a test run via MCP, the operator sees progress in the GUI panels in real-time. Popups are visible to both — either the operator or the agent can respond (first responder wins).
 

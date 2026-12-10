@@ -18,10 +18,11 @@
 
 #include "utils.h"
 
+#include <Brigerad/Core/Log.h>
+
 #include <array>
 #include <bit>
 #include <chrono>
-#include <iostream>
 #include <thread>
 
 using namespace std::literals::chrono_literals;
@@ -40,7 +41,10 @@ Team::Team(std::size_t teamSize)
     m_syncStates.resize(m_teamSize);
 }
 
-void Team::InitializeState(sol::state_view other, [[maybe_unused]] std::size_t uut, std::size_t position, bool is_leader)
+void Team::InitializeState(sol::state_view              other,
+                           [[maybe_unused]] std::size_t uut,
+                           std::size_t                  position,
+                           bool                         is_leader)
 {
     other["Team"]["__tell"] = [&](const sol::object& value) {
         m_bShare[0]->arrive_and_wait();
@@ -200,7 +204,7 @@ void Team::Store(sol::state_view lua, const sol::object& o)
             break;
         }
         catch (const std::exception& e) {
-            std::cout << e.what() << std::endl;
+            BR_LUA_WARN("Team store attempt failed: {}", e.what());
             std::this_thread::sleep_for(std::chrono::seconds(5));
         }
     }
@@ -240,7 +244,7 @@ std::optional<sol::object> Team::Load(sol::state_view lua)
             break;
         }
         catch (const std::exception& e) {
-            std::cout << e.what() << std::endl;
+            BR_LUA_WARN("Team load attempt failed: {}", e.what());
             std::this_thread::sleep_for(std::chrono::seconds(5));
         }
     }

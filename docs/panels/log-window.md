@@ -144,6 +144,24 @@ The Log Window's state is stored in the `LogWindow` key of `config.json`:
 
 ---
 
+## Other Log Outputs
+
+Every message also goes to `logs/frasy/log.json` (rotated at 1 MB, 5 files kept).
+
+The console only shows logs with `--verbose`. Printing to the console is slow, so heavy logging
+(e.g. generating a large solution) can slow Frasy down a lot.
+
+Without `--verbose`, the GUI closes its console window when nothing else uses it, e.g. when
+launched from Explorer or a shortcut to the executable. When the console is shared (started from a
+terminal, or from a `.bat` file), it is left alone: logs don't go there, but `io.write` output,
+command-line errors and crash stack traces still do.
+
+On Windows 11 24H2 and later, the closed console is replaced by one without a window, so console
+tools started from Lua (`os.execute`, `io.popen`) run hidden. On older versions, each of them opens
+its own console window.
+
+---
+
 ## Tips
 
 - **Reduce noise with per-logger levels.** Set `SlCan` to `info` or `warn` if low-level
